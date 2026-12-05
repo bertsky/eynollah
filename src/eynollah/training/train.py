@@ -5,6 +5,7 @@ import io
 import json
 import click
 from typing import Optional
+from functools import partial
 
 from tqdm import tqdm
 import requests
@@ -242,6 +243,28 @@ def download_file(url, path):
     with open(path, 'wb') as f, requests.get(url, stream=True) as r:
         r.raise_for_status()
         f.writelines(r.iter_content(chunk_size=4096))
+
+def _to_cv2float(img):
+    # rgb→bgr and uint8→float, as expected by Eynollah models
+    return tf.cast(tf.reverse(img, [-1]), tf.float32) / 255
+
+def _to_intrgb(img):
+    # bgr→rgb and float→uint8 for plotting
+    return tf.reverse(tf.cast(img * 255, tf.uint8), [-1])
+
+def _to_categorical(n_classes, seg):
+    seg = tf.cast(seg * 255, tf.int8)
+    # gt_gen_utils/pagexml2label uses peculiar pseudo-RGB/index colors
+    #seg = tf.image.rgb_to_grayscale(seg)
+    seg = tf.gather(seg, [0], axis=-1)
+    seg = tf.squeeze(seg, axis=-1)
+    return one_hot(seg, n_classes)
+
+def _apply_pos(fun, pos):
+    def newfun(*args):
+        res = fun(args[pos])
+        return args[:pos] + (res,) + args[pos + 1:]
+    return newfun
 
 ex = Experiment(save_git_info=False)
 
@@ -549,19 +572,6 @@ def run(_config,
                 dir_flow_eval_labels,
                 augmentation=False)
 
-        def _to_cv2float(img):
-            # rgb→bgr and uint8→float, as expected by Eynollah models
-            return tf.cast(tf.reverse(img, [-1]), tf.float32) / 255
-        def _to_intrgb(img):
-            # bgr→rgb and float→uint8 for plotting
-            return tf.reverse(tf.cast(img * 255, tf.uint8), [-1])
-        def _to_categorical(seg):
-            seg = tf.cast(seg * 255, tf.int8)
-            # gt_gen_utils/pagexml2label uses peculiar pseudo-RGB/index colors
-            #seg = tf.image.rgb_to_grayscale(seg)
-            seg = tf.gather(seg, [0], axis=-1)
-            seg = tf.squeeze(seg, axis=-1)
-            return one_hot(seg, n_classes)
         def get_dataset(dir_imgs, dir_labs, shuffle=None):
             gen_kwargs = dict(labels=None,
                               label_mode=None,
@@ -582,7 +592,7 @@ def run(_config,
             img_gen = img_gen.map(_to_cv2float, num_parallel_calls=tf.data.AUTOTUNE)
             lab_gen = lab_gen.map(_to_cv2float, num_parallel_calls=tf.data.AUTOTUNE)
             if task in ["segmentation", "binarization"]:
-                lab_gen = lab_gen.map(_to_categorical, num_parallel_calls=tf.data.AUTOTUNE)
+                lab_gen = lab_gen.map(partial(_to_categorical, n_classes), num_parallel_calls=tf.data.AUTOTUNE)
             ds = tf.data.Dataset.zip(img_gen, lab_gen)
             return ds.batch(n_batch, drop_remainder=True, num_parallel_calls=tf.data.AUTOTUNE)
         train_gen = get_dataset(dir_flow_train_imgs, dir_flow_train_labels, shuffle=np.random.randint(1e6))
@@ -794,7 +804,9 @@ def run(_config,
                          image_size=(input_height, input_width),
                          interpolation="nearest")
         trainXY = image_dataset_from_directory(dir_train, shuffle=True, **data_args)
-        testXY = image_dataset_from_directory(dir_eval, shuffle=False, **data_args)
+        validXY = image_dataset_from_directory(dir_eval, shuffle=False, **data_args)
+        trainXY = trainXY.map(_apply_pos(_to_cv2float, 0), num_parallel_calls=tf.data.AUTOTUNE)
+        validXY = validXY.map(_apply_pos(_to_cv2float, 0), num_parallel_calls=tf.data.AUTOTUNE)
         callbacks = [TensorBoard(os.path.join(dir_output, 'logs'), write_graph=False),
                      SaveWeightsAfterSteps(0, dir_output, _config,
                                            monitor='val_f1',
@@ -821,7 +833,7 @@ def run(_config,
 
         history = model.fit(trainXY.prefetch(tf.data.AUTOTUNE),
                             class_weight=weights,
-                            validation_data=testXY.prefetch(tf.data.AUTOTUNE),
+                            validation_data=validXY.prefetch(tf.data.AUTOTUNE),
                             verbose=1,
                             epochs=n_epochs,
                             callbacks=callbacks,
