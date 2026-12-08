@@ -38,6 +38,8 @@ class EynollahProcessor(Processor):
             input_binary=self.parameter['binarize'],
             num_col_upper=self.parameter['num_col_upper'],
             num_col_lower=self.parameter['num_col_lower'],
+            allow_marginalia=self.parameter['allow_marginalia'],
+            paragraphs_from_marginalia=self.parameter['paragraphs_from_marginalia'],
             logger=self.logger
         )
         self.eynollah.plotter = None

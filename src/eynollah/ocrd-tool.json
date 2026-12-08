@@ -93,7 +93,7 @@
         "ignore_page_extraction": {
           "type": "boolean",
           "default": false,
-          "description": "if true, do not attempt page frame detection (cropping)"
+          "description": "skip page frame detection (cropping)"
         },
         "skip_layout_and_reading_order": {
           "type": "boolean",
@@ -133,6 +133,17 @@
           "minimum": 0,
           "default": 0,
           "description": "Constrain detection of number of columns by this lower boundary (ignored when zero)."
+        },
+        "allow_marginalia": {
+          "type": "string",
+          "enum": ["off", "left", "right", "both"],
+          "default": "both",
+          "description": "for 1- and 2-column pages, whether to enable marginalia detection"
+        },
+        "paragraphs_from_marginalia": {
+          "type": "boolean",
+          "default": false,
+          "description": "whether to split main paragraphs near detected marginalia regions."
         },
         "headers_off": {
           "type": "boolean",
