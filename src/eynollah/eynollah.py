@@ -1228,12 +1228,11 @@ class Eynollah:
         img_poly[text_regions_p == label_marg] = label_marg_ro
         img_poly[text_regions_p == label_seps] = label_seps_ro
 
-        img_header_and_sep = np.zeros_like(text_regions_p)
+        img_head = np.zeros_like(text_regions_p)
         for contour in contours_heading_text:
-            # rs: why (max:max+12) instead of (min:max)?
-            #     what about actual seps?
-            img_header_and_sep[contour[:, 0, 1].max(): contour[:, 0, 1].max() + 12,
-                               contour[:, 0, 0].min(): contour[:, 0, 0].max()] = 1
+            # plot thin underscore line below heading for context
+            img_head[contour[:, 0, 1].max(): contour[:, 0, 1].max() + 12,
+                     contour[:, 0, 0].min(): contour[:, 0, 0].max()] = 1
         co_text_all.extend(contours_heading_text)
         co_text_all.extend(contours_drop_capital)
         co_text_all.extend(contours_marginalia_l)
@@ -1252,10 +1251,10 @@ class Eynollah:
             cv2.fillPoly(img, pts=[co_text_all[i] // 6], color=1)
             labels_con[:, :, i] = img
         labels_con = resize_image(labels_con.astype(np.uint8), height_model, width_model).astype(bool)
-        img_header_and_sep = resize_image(img_header_and_sep, height_model, width_model)
+        img_head = resize_image(img_head, height_model, width_model)
         img_poly = resize_image(img_poly, height_model, width_model)
         labels_con[img_poly == label_seps_ro] = 2
-        labels_con[img_header_and_sep == 1] = 3
+        labels_con[img_head == 1] = 3
         labels_con = labels_con / 3.
         img_poly = img_poly / 5.
 

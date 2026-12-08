@@ -1,26 +1,28 @@
-import click
 import json
 import os
-from tqdm import tqdm
 from pathlib import Path
+from itertools import combinations
 from PIL import Image, ImageDraw, ImageFont
+
+from tqdm import tqdm
 import cv2
 import numpy as np
+import click
+
 from eynollah.utils.font import get_font
+from eynollah.utils.contour import find_new_features_of_contours
+from eynollah.utils.resize import resize_image
 
 from .gt_gen_utils import (
     filter_contours_area_of_image,
     find_format_of_given_filename_in_dir,
-    find_new_features_of_contours,
     fit_text_single_line,
-    get_content_of_dir,
     get_images_of_ground_truth,
     get_layout_contours_for_visualization,
     get_textline_contours_and_ocr_text,
     get_textline_contours_for_visualization,
     overlay_layout_on_image,
     read_xml,
-    resize_image,
     visualize_image_from_contours,
     visualize_image_from_contours_layout
 )
@@ -49,13 +51,13 @@ def main():
     "--dir_out_images",
     "-doi",
     help="output directory for training image files (for printspace cropping or scaling)",
-    type=click.Path(exists=True, file_okay=False),
+    type=click.Path(file_okay=False),
 )
 @click.option(
     "--dir_out",
     "-do",
     help="output directory for training label files",
-    type=click.Path(exists=True, file_okay=False),
+    type=click.Path(file_okay=False),
     required=True,
 )
 
@@ -97,7 +99,10 @@ def pagexml2label(dir_xml, dir_out, type_output, config, printspace, missing_pri
     else:
         print("passed")
         config_params = None
-    get_images_of_ground_truth(get_content_of_dir(dir_xml),
+
+    xml_files = [ind_xml for ind_xml in os.listdir(dir_xml)
+                 if ind_xml.lower().endswith('.xml')]
+    get_images_of_ground_truth(xml_files,
                                dir_xml,
                                dir_out,
                                type_output,
@@ -120,14 +125,14 @@ def pagexml2label(dir_xml, dir_out, type_output, config, printspace, missing_pri
     "--dir_out_images",
     "-dois",
     help="directory where degraded images will be written.",
-    type=click.Path(exists=True, file_okay=False),
+    type=click.Path(file_okay=False),
 )
 
 @click.option(
     "--dir_out_labels",
     "-dols",
     help="directory where original images will be written as labels.",
-    type=click.Path(exists=True, file_okay=False),
+    type=click.Path(file_okay=False),
 )
 @click.option(
     "--scales",
@@ -171,14 +176,14 @@ def image_enhancement(dir_imgs, dir_out_images, dir_out_labels, scales):
     "--dir_out_modal_image",
     "-domi",
     help="directory where ground truth images would be written",
-    type=click.Path(exists=True, file_okay=False),
+    type=click.Path(file_okay=False),
 )
 
 @click.option(
     "--dir_out_classes",
     "-docl",
     help="directory where ground truth classes would be written",
-    type=click.Path(exists=True, file_okay=False),
+    type=click.Path(file_okay=False),
 )
 
 @click.option(
@@ -196,120 +201,132 @@ def image_enhancement(dir_imgs, dir_out_images, dir_out_labels, scales):
     "-min",
     help="min area size of regions considered for reading order training.",
 )
-
 @click.option(
     "--min_area_early",
     "-min_early",
-    help="If you have already generated a training dataset using a specific minimum area value and now wish to create a dataset with a smaller minimum area value, you can avoid regenerating the previous dataset by providing the earlier minimum area value. This will ensure that only the missing data is generated.",
+    help="If you have already generated a training dataset using a specific "
+    "minimum area value and now wish to create a dataset with a smaller "
+    "minimum area value, you can avoid regenerating the previous dataset "
+    "by providing the earlier minimum area value. This will ensure that only "
+    "the missing data is generated.",
 )
-
-def machine_based_reading_order(dir_xml, dir_out_modal_image, dir_out_classes, input_height, input_width, min_area_size, min_area_early):
+def machine_based_reading_order(
+        dir_xml,
+        dir_out_modal_image,
+        dir_out_classes,
+        input_height,
+        input_width,
+        min_area_size,
+        min_area_early,
+        # for RO model only (i.e. different from EL / FL):
+        label_text=1,
+        label_head=2,
+        label_marg=3,
+        label_imgs=4,
+        # no drop-capital in RO model, yet
+        label_drop=4,
+        label_seps=5,
+):
     """
     extract PAGE-XML GT data suitable for model training for reading-order task
     """
-    xml_files_ind = os.listdir(dir_xml)
-    xml_files_ind = [ind_xml for ind_xml in xml_files_ind if ind_xml.endswith('.xml')]
+    xml_files_ind = [ind_xml for ind_xml in os.listdir(dir_xml)
+                     if ind_xml.lower().endswith('.xml')]
     input_height = int(input_height)
     input_width = int(input_width)
+    #min_area = 0.0001
     min_area = float(min_area_size)
     if min_area_early:
         min_area_early = float(min_area_early)
-    
 
     indexer_start= 0#55166
-    max_area = 1
-    #min_area = 0.0001
 
+    dir_xml = Path(dir_xml)
+    dir_out_classes = Path(dir_out_classes)
+    dir_out_classes.mkdir(parents=True, exist_ok=True)
+    dir_out_modal_image = Path(dir_out_modal_image)
+    dir_out_modal_image.mkdir(parents=True, exist_ok=True)
     for ind_xml in tqdm(xml_files_ind):
         indexer = 0
-        #print(ind_xml)
-        #print('########################')
-        xml_file = os.path.join(dir_xml,ind_xml )
-        f_name = ind_xml.split('.')[0]
-        _, _, _, file_name, id_paragraph, id_header,co_text_paragraph,co_text_header,tot_region_ref,x_len, y_len,index_tot_regions,img_poly = read_xml(xml_file)
-        
-        id_all_text = id_paragraph + id_header
-        co_text_all = co_text_paragraph + co_text_header
-        
-        
-        _, cy_main, x_min_main, x_max_main, y_min_main, y_max_main, _ = find_new_features_of_contours(co_text_header)
-        
-        img_header_and_sep = np.zeros((y_len,x_len), dtype='uint8')
+        xml_file = dir_xml / ind_xml
 
-        for j in range(len(cy_main)):
-            img_header_and_sep[int(y_max_main[j]):int(y_max_main[j])+12,
-                               int(x_min_main[j]):int(x_max_main[j]) ] = 1
+        (_, _, _, f_name,
+         id_para, id_head,
+         co_para, co_head,
+         tot_region_ref,
+         x_len, y_len,
+         index_tot_regions,
+         img_poly) = read_xml(xml_file)
 
+        id_all_text = id_para + id_head
+        co_all_text = co_para + co_head
+        # FIXME rs: add all the others
+        # as in Eynollah.run_order_of_regions_with_model()
+
+        (_, cy_head,
+         x_min_head,
+         x_max_head,
+         y_min_head,
+         y_max_head,
+         _) = find_new_features_of_contours(co_head)
+
+        img_head = np.zeros((y_len, x_len), dtype=np.uint8)
+        for j in range(len(cy_head)):
+            # plot thin underscore line below heading for context
+            img_head[int(y_max_head[j]): int(y_max_head[j]) + 12,
+                     int(x_min_head[j]): int(x_max_head[j])] = 1
 
         try:
-            texts_corr_order_index_int  = [int(index_tot_regions[tot_region_ref.index(i)])
-                                           for i in id_all_text]
+            texts_corr_order_index_int  = [
+                int(index_tot_regions[tot_region_ref.index(id_)])
+                for id_ in id_all_text]
         except ValueError as e:
             print("incomplete ReadingOrder in", xml_file, "- skipping:", str(e))
             continue
 
-        co_text_all, texts_corr_order_index_int, regions_ar_less_than_early_min = \
-            filter_contours_area_of_image(img_poly, co_text_all, texts_corr_order_index_int,
-                                          max_area, min_area, min_area_early)
-        
-        
-        arg_array = np.array(range(len(texts_corr_order_index_int)))
-        
-        labels_con = np.zeros((y_len,x_len,len(arg_array)),dtype='uint8')
-        for i in range(len(co_text_all)):
-            img_label = np.zeros((y_len,x_len,3),dtype='uint8')
-            img_label=cv2.fillPoly(img_label, pts =[co_text_all[i]], color=(1,1,1))
-            
-            img_label[:,:,0][img_poly[:,:,0]==5] = 2
-            img_label[:,:,0][img_header_and_sep[:,:]==1] = 3
-            
-            labels_con[:,:,i] = img_label[:,:,0]
-        
-        labels_con = resize_image(labels_con, input_height, input_width)
+        co_all_text, texts_corr_order_index_int, keep_early = \
+            filter_contours_area_of_image(
+                img_poly, co_all_text, texts_corr_order_index_int,
+                1.0, min_area, min_area_early)
+
+        # TODO: share encoding with Eynollah.run_order_of_regions_with_model
+        if len(id_all_text):
+            labels_con = np.zeros((y_len, x_len, len(id_all_text)), dtype=np.uint8)
+            for i, cont in enumerate(co_all_text):
+                img_label = np.zeros((y_len, x_len), dtype=np.uint8)
+                cv2.fillPoly(img_label, pts=[cont], color=1)
+                labels_con[:, :, i] = img_label
+            labels_con[img_poly == label_seps] = 2
+            labels_con[img_head == 1] = 3
+            labels_con = resize_image(labels_con, input_height, input_width)
+        else:
+            labels_con = np.zeros((input_height, input_width, 0), dtype=np.uint8)
         img_poly = resize_image(img_poly, input_height, input_width)
         
-        
-        for i in range(len(texts_corr_order_index_int)):
-            for j in range(len(texts_corr_order_index_int)):
-                if i!=j:
-                    if regions_ar_less_than_early_min:
-                        if regions_ar_less_than_early_min[i]==1:
-                            input_multi_visual_modal = np.zeros((input_height,input_width,3)).astype(np.int8)
-                            final_f_name = f_name+'_'+str(indexer+indexer_start)
-                            order_class_condition = texts_corr_order_index_int[i]-texts_corr_order_index_int[j]
-                            if order_class_condition<0:
-                                class_type = 1
-                            else:
-                                class_type = 0
+        pairs = combinations(range(len(texts_corr_order_index_int)), 2)
+        for i, j in pairs:
+            if not keep_early[i] or not keep_early[j]:
+                continue
 
-                            input_multi_visual_modal[:,:,0] = labels_con[:,:,i]
-                            input_multi_visual_modal[:,:,1] = img_poly[:,:,0]
-                            input_multi_visual_modal[:,:,2] = labels_con[:,:,j]
+            final_image = np.zeros((input_height, input_width, 3), dtype=np.uint8)
+            final_f_name = f_name + '_' + str(indexer + indexer_start)
+            if min_area_early:
+                final_f_name += '_missed'
 
-                            np.save(os.path.join(dir_out_classes,final_f_name+'_missed.npy' ), class_type)
-                            
-                            cv2.imwrite(os.path.join(dir_out_modal_image,final_f_name+'_missed.png' ), input_multi_visual_modal)
-                            indexer = indexer+1
-                            
-                    else:
-                        input_multi_visual_modal = np.zeros((input_height,input_width,3)).astype(np.int8)
-                        final_f_name = f_name+'_'+str(indexer+indexer_start)
-                        order_class_condition = texts_corr_order_index_int[i]-texts_corr_order_index_int[j]
-                        if order_class_condition<0:
-                            class_type = 1
-                        else:
-                            class_type = 0
+            if (texts_corr_order_index_int[i] <
+                texts_corr_order_index_int[j]):
+                class_type = 1
+            else:
+                class_type = 0
 
-                        input_multi_visual_modal[:,:,0] = labels_con[:,:,i]
-                        input_multi_visual_modal[:,:,1] = img_poly[:,:,0]
-                        input_multi_visual_modal[:,:,2] = labels_con[:,:,j]
+            final_image[:, :, 0] = labels_con[:, :, i]
+            final_image[:, :, 1] = img_poly
+            final_image[:, :, 2] = labels_con[:, :, j]
 
-                        np.save(os.path.join(dir_out_classes,final_f_name+'.npy' ), class_type)
-                        
-                        cv2.imwrite(os.path.join(dir_out_modal_image,final_f_name+'.png' ), input_multi_visual_modal)
-                        indexer = indexer+1
-                    
-                    
+            np.save(dir_out_classes / (final_f_name + '.npy'), class_type)
+            cv2.imwrite(dir_out_modal_image / (final_f_name + '.png'), final_image)
+            indexer += 1
+
 @main.command()
 @click.option(
     "--xml_file",
@@ -323,96 +340,86 @@ def machine_based_reading_order(dir_xml, dir_out_modal_image, dir_out_classes, i
     help="directory of GT page-xml files",
     type=click.Path(exists=True, file_okay=False),
 )
-
+@click.option(
+    "--dir_imgs",
+    "-di",
+    help="directory of corresponding image files",
+    type=click.Path(exists=True, file_okay=False),
+)
 @click.option(
     "--dir_out",
     "-o",
     help="directory where plots will be written",
-    type=click.Path(exists=True, file_okay=False),
+    type=click.Path(file_okay=False),
 )
-
-@click.option(
-    "--dir_imgs",
-    "-di",
-    help="directory where the overlayed plots will be written", )
 
 def visualize_reading_order(xml_file, dir_xml, dir_out, dir_imgs):
     assert xml_file or dir_xml, "A single xml file -xml or a dir of xml files -dx is required not both of them"
 
     if dir_xml:
-        xml_files_ind = os.listdir(dir_xml)
-        xml_files_ind = [ind_xml for ind_xml in xml_files_ind if ind_xml.endswith('.xml')]
+        xml_files_ind = [ind_xml for ind_xml in os.listdir(dir_xml)
+                         if ind_xml.lower().endswith('.xml')]
+        dir_xml = Path(dir_xml)
     else:
         xml_files_ind = [xml_file]
         
     indexer_start= 0#55166
     #min_area = 0.0001
 
+    dir_out = Path(dir_out)
+    dir_out.mkdir(parents=True, exist_ok=True)
+    if dir_imgs:
+        dir_imgs = Path(dir_imgs)
     for ind_xml in tqdm(xml_files_ind):
-        indexer = 0
-        #print(ind_xml)
-        #print('########################')
-        #xml_file = os.path.join(dir_xml,ind_xml )
-        
         if dir_xml:
-            xml_file = os.path.join(dir_xml,ind_xml )
-            f_name = Path(ind_xml).stem
+            xml_file = dir_xml / ind_xml
         else:
-            xml_file = os.path.join(ind_xml )
-            f_name = Path(ind_xml).stem
-        print(f_name, 'f_name')
-        
-        #f_name = ind_xml.split('.')[0]
-        _, _, _, file_name, id_paragraph, id_header,co_text_paragraph,co_text_header,tot_region_ref,x_len, y_len,index_tot_regions,img_poly = read_xml(xml_file)
-        
-        id_all_text = id_paragraph + id_header
-        co_text_all = co_text_paragraph + co_text_header
-        
-        
-        cx_main, cy_main, x_min_main, x_max_main, y_min_main, y_max_main, _ = find_new_features_of_contours(co_text_all)
+            xml_file = Path(ind_xml)
+        #print(xml_file.stem, 'f_name')
 
-        texts_corr_order_index  = [int(index_tot_regions[tot_region_ref.index(i)]) for i in id_all_text ]
+        (_, _, _, f_name,
+         id_para, id_head,
+         co_para, co_head,
+         tot_region_ref,
+         x_len, y_len,
+         index_tot_regions,
+         img_poly) = read_xml(xml_file)
+
+        id_all_text = id_para + id_head
+        co_all_text = co_para + co_head
+
+        (cx_all,
+         cy_all,
+         x_min_all,
+         x_max_all,
+         y_min_all,
+         y_max_all,
+         _) = find_new_features_of_contours(co_all_text)
+
+        texts_corr_order_index  = [int(index_tot_regions[tot_region_ref.index(id_)])
+                                   for id_ in id_all_text]
         #texts_corr_order_index_int = [int(x) for x in texts_corr_order_index]
-        
-        
-        #cx_ordered = np.array(cx_main)[np.array(texts_corr_order_index)]
+        #cx_ordered = np.array(cx_all)[np.array(texts_corr_order_index)]
         #cx_ordered = cx_ordered.astype(np.int32)
-        
-        cx_ordered = [int(val) for (_, val) in sorted(zip(texts_corr_order_index, cx_main), key=lambda x: \
-          x[0], reverse=False)]
-        #cx_ordered = cx_ordered.astype(np.int32)
-        
-        cy_ordered = [int(val) for (_, val) in sorted(zip(texts_corr_order_index, cy_main), key=lambda x: \
-          x[0], reverse=False)]
-        #cy_ordered = cy_ordered.astype(np.int32)
-        
+
+        cx_ordered = np.array(cx_all)[texts_corr_order_index]
+        cy_ordered = np.array(cy_all)[texts_corr_order_index]
 
         color = (0, 0, 255)
         thickness = 20
-        if dir_imgs:
-            layout = np.zeros( (y_len,x_len,3) ) 
-            layout = cv2.fillPoly(layout, pts =co_text_all, color=(1,1,1))
-                
-            try:
-                img_file_name_with_format = find_format_of_given_filename_in_dir(dir_imgs, f_name)
-                img = cv2.imread(os.path.join(dir_imgs, img_file_name_with_format))
-                
-                overlayed = overlay_layout_on_image(layout, img, cx_ordered, cy_ordered, color, thickness)
-                cv2.imwrite(os.path.join(dir_out, f_name+'.png'), overlayed)
-            except:
-                pass
+        layout = np.zeros((y_len, x_len), dtype=np.uint8)
+        if len(co_all_text):
+            cv2.fillPoly(layout, pts=co_all_text, color=1)
 
-            
-        else:
-            img = np.zeros( (y_len,x_len,3) ) 
-            img = cv2.fillPoly(img, pts =co_text_all, color=(255,0,0))
-            for i in range(len(cx_ordered)-1):
-                start_point = (int(cx_ordered[i]), int(cy_ordered[i]))
-                end_point = (int(cx_ordered[i+1]), int(cy_ordered[i+1]))
-                img = cv2.arrowedLine(img, start_point, end_point, 
-                                            color, thickness, tipLength = 0.03)
-            
-            cv2.imwrite(os.path.join(dir_out, f_name+'.png'), img)
+        try:
+            img_file_name_with_format = find_format_of_given_filename_in_dir(dir_imgs, f_name)
+            img = cv2.imread(dir_imgs / img_file_name_with_format)
+        except:
+            img = np.zeros((y_len, x_len, 3), dtype=np.uint8)
+
+        overlayed = overlay_layout_on_image(layout, img,
+                                            cx_ordered, cy_ordered, color, thickness)
+        cv2.imwrite(dir_out / (f_name + '.png'), overlayed)
 
     
 @main.command()
@@ -428,43 +435,44 @@ def visualize_reading_order(xml_file, dir_xml, dir_out, dir_imgs):
     help="directory of GT page-xml files",
     type=click.Path(exists=True, file_okay=False),
 )
-
+@click.option(
+    "--dir_imgs",
+    "-di",
+    help="directory of corresponding image files",
+    type=click.Path(exists=True, file_okay=False),
+)
 @click.option(
     "--dir_out",
     "-o",
     help="directory where plots will be written",
-    type=click.Path(exists=True, file_okay=False),
+    type=click.Path(file_okay=False),
 )
-
-@click.option(
-    "--dir_imgs",
-    "-di",
-    help="directory of images where textline segmentation will be overlayed", )
-
 def visualize_textline_segmentation(xml_file, dir_xml, dir_out, dir_imgs):
     assert xml_file or dir_xml, "A single xml file -xml or a dir of xml files -dx is required not both of them"
     if dir_xml:
-        xml_files_ind = os.listdir(dir_xml)
-        xml_files_ind = [ind_xml for ind_xml in xml_files_ind if ind_xml.endswith('.xml')]
+        xml_files_ind = [ind_xml for ind_xml in os.listdir(dir_xml)
+                         if ind_xml.lower().endswith('.xml')]
+        dir_xml = Path(dir_xml)
     else:
         xml_files_ind = [xml_file]
         
+    dir_out = Path(dir_out)
+    dir_out.mkdir(parents=True, exist_ok=True)
+    if dir_imgs:
+        dir_imgs = Path(dir_imgs)
     for ind_xml in tqdm(xml_files_ind):
-        indexer = 0
-        #print(ind_xml)
-        #print('########################')
-        xml_file = os.path.join(dir_xml,ind_xml )
-        f_name = Path(ind_xml).stem
+        xml_file = dir_xml / ind_xml
+        f_name = xml_file.stem
         
         try:
             img_file_name_with_format = find_format_of_given_filename_in_dir(dir_imgs, f_name)
-            img = cv2.imread(os.path.join(dir_imgs, img_file_name_with_format))
+            img = cv2.imread(dir_imgs / img_file_name_with_format)
                 
             co_textlines, y_len, x_len = get_textline_contours_for_visualization(xml_file)
             
             added_image = visualize_image_from_contours(co_textlines, img)
             
-            cv2.imwrite(os.path.join(dir_out, f_name+'.png'), added_image)
+            cv2.imwrite(dir_out / (f_name + '.png'), added_image)
         except:
             pass
 
@@ -480,51 +488,62 @@ def visualize_textline_segmentation(xml_file, dir_xml, dir_out, dir_imgs):
 @click.option(
     "--dir_xml",
     "-dx",
-    help="directory of GT page-xml files",
+    help="directory of GT PAGE-XML files",
     type=click.Path(exists=True, file_okay=False),
 )
-
-@click.option(
-    "--dir_out",
-    "-o",
-    help="directory where plots will be written",
-    type=click.Path(exists=True, file_okay=False),
-)
-
 @click.option(
     "--dir_imgs",
     "-di",
-    help="directory of images where textline segmentation will be overlayed", )
-
+    help="directory of corresponding image files",
+    type=click.Path(exists=True, file_okay=False),
+)
+@click.option(
+    "--dir_out",
+    "-o",
+    help="directory where plots will be written",
+    type=click.Path(file_okay=False),
+)
 def visualize_layout_segmentation(xml_file, dir_xml, dir_out, dir_imgs):
     assert xml_file or dir_xml, "A single xml file -xml or a dir of xml files -dx is required not both of them"
     if dir_xml:
-        xml_files_ind = os.listdir(dir_xml)
-        xml_files_ind = [ind_xml for ind_xml in xml_files_ind if ind_xml.endswith('.xml')]
+        xml_files_ind = [ind_xml for ind_xml in os.listdir(dir_xml)
+                         if ind_xml.lower().endswith('.xml')]
+        dir_xml = Path(dir_xml)
     else:
         xml_files_ind = [xml_file]
         
+    dir_out = Path(dir_out)
+    dir_out.mkdir(parents=True, exist_ok=True)
+    if dir_imgs:
+        dir_imgs = Path(dir_imgs)
     for ind_xml in tqdm(xml_files_ind):
-        indexer = 0
-        #print(ind_xml)
-        #print('########################')
         if dir_xml:
-            xml_file = os.path.join(dir_xml,ind_xml )
-            f_name = Path(ind_xml).stem
+            xml_file = dir_xml / ind_xml
         else:
-            xml_file = os.path.join(ind_xml )
-            f_name = Path(ind_xml).stem
-        print(f_name, 'f_name')
+            xml_file = Path(ind_xml)
+        f_name = xml_file.stem
+        #print(f_name, 'f_name')
         
         try:
             img_file_name_with_format = find_format_of_given_filename_in_dir(dir_imgs, f_name)
-            img = cv2.imread(os.path.join(dir_imgs, img_file_name_with_format))
+            img = cv2.imread(dir_imgs / img_file_name_with_format)
                 
-            co_text, co_graphic, co_sep, co_img, co_table, co_map, co_music, co_noise, y_len, x_len = get_layout_contours_for_visualization(xml_file)
+            (co_text, co_graphic,
+             co_sep, co_img, co_tab, co_map,
+             co_music, co_noise,
+             y_len, x_len) = get_layout_contours_for_visualization(xml_file)
             
-            added_image = visualize_image_from_contours_layout(co_text['paragraph'], co_text['header']+co_text['heading'], co_text['drop-capital'], co_sep, co_img, co_text['marginalia'], co_table, co_map, co_music, img)
+            added_image = visualize_image_from_contours_layout(
+                co_text['paragraph'], co_text['header'] + co_text['heading'],
+                co_text['drop-capital'],
+                co_sep, co_img,
+                co_text['marginalia'],
+                co_tab, co_map,
+                co_music,
+                # rs: noise?
+                img)
 
-            cv2.imwrite(os.path.join(dir_out, f_name+'.png'), added_image)
+            cv2.imwrite(dir_out / (f_name + '.png'), added_image)
         except:
             pass
 
@@ -549,63 +568,48 @@ def visualize_layout_segmentation(xml_file, dir_xml, dir_out, dir_imgs):
     "--dir_out",
     "-o",
     help="directory where plots will be written",
-    type=click.Path(exists=True, file_okay=False),
+    type=click.Path(file_okay=False),
 )
 
 
 def visualize_ocr_text(xml_file, dir_xml, dir_out):
     assert xml_file or dir_xml, "A single xml file -xml or a dir of xml files -dx is required not both of them"
     if dir_xml:
-        xml_files_ind = os.listdir(dir_xml)
-        xml_files_ind = [ind_xml for ind_xml in xml_files_ind if ind_xml.endswith('.xml')]
+        xml_files_ind = [ind_xml for ind_xml in os.listdir(dir_xml)
+                         if ind_xml.lower().endswith('.xml')]
+        dir_xml = Path(dir_xml)
     else:
         xml_files_ind = [xml_file]
         
     ###font_path = "Charis-7.000/Charis-Regular.ttf"  # Make sure this file exists!
     font = get_font(font_size=40)#ImageFont.truetype(font_path, 40)
         
+    dir_out = Path(dir_out)
+    dir_out.mkdir(parents=True, exist_ok=True)
     for ind_xml in tqdm(xml_files_ind):
-        indexer = 0
-        #print(ind_xml)
-        #print('########################')
         if dir_xml:
-            xml_file = os.path.join(dir_xml,ind_xml )
-            f_name = Path(ind_xml).stem
+            xml_file = dir_xml / ind_xml
         else:
-            xml_file = os.path.join(ind_xml )
-            f_name = Path(ind_xml).stem
-        print(f_name, 'f_name')
-            
+            xml_file = Path(ind_xml)
+        f_name = xml_file.stem
+        #print(f_name, 'f_name')
+
         co_textlines, y_len, x_len, ocr_texts = get_textline_contours_and_ocr_text(xml_file)
     
-        total_bb_coordinates = []
-        
         image_text = Image.new("RGB", (x_len, y_len), "white")
         draw = ImageDraw.Draw(image_text)
-        
-        
-        
-        for index, cnt in enumerate(co_textlines):
-            x,y,w,h = cv2.boundingRect(cnt)
-            #total_bb_coordinates.append([x,y,w,h])
-            
-            #fit_text_single_line
-            
-            #x_bb = bb_ind[0]
-            #y_bb = bb_ind[1]
-            #w_bb = bb_ind[2]
-            #h_bb = bb_ind[3]
+
+        for index, cont in enumerate(co_textlines):
+            x, y, w, h = cv2.boundingRect(cont)
             if ocr_texts[index]:
-                
-                
-                is_vertical = h > 2*w  # Check orientation
+                is_vertical = h > 2 * w  # Check orientation
                 font = fit_text_single_line(draw, ocr_texts[index], w, int(h*0.4) )
-                
+
                 if is_vertical:
-                    
                     vertical_font = fit_text_single_line(draw, ocr_texts[index], h, int(w * 0.8))
 
-                    text_img = Image.new("RGBA", (h, w), (255, 255, 255, 0))  # Note: dimensions are swapped
+                    # Note: dimensions are swapped
+                    text_img = Image.new("RGBA", (h, w), (255, 255, 255, 0))
                     text_draw = ImageDraw.Draw(text_img)
                     text_draw.text((0, 0), ocr_texts[index], font=vertical_font, fill="black")
 
@@ -616,7 +620,8 @@ def visualize_ocr_text(xml_file, dir_xml, dir_out):
                     paste_x = x + (w - rotated_text.width) // 2
                     paste_y = y + (h - rotated_text.height) // 2
 
-                    image_text.paste(rotated_text, (paste_x, paste_y), rotated_text)  # Use rotated image as mask
+                    # Use rotated image as mask
+                    image_text.paste(rotated_text, (paste_x, paste_y), rotated_text)
                 else:
                     text_bbox = draw.textbbox((0, 0), ocr_texts[index], font=font)
                     text_width = text_bbox[2] - text_bbox[0]
@@ -627,4 +632,5 @@ def visualize_ocr_text(xml_file, dir_xml, dir_out):
 
                     # Draw the text
                     draw.text((text_x, text_y), ocr_texts[index], fill="black", font=font)
-        image_text.save(os.path.join(dir_out, f_name+'.png'))
+
+        image_text.save(dir_out / (f_name + '.png'))
