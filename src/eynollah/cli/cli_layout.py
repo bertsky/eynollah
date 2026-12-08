@@ -95,6 +95,12 @@ import click
     help="extract right-to-left reading order (instead of left-to-right)",
 )
 @click.option(
+    "--enable-orientation",
+    "-eo",
+    is_flag=True,
+    help="First classify input image regarding rotation by 90° multiples or being empty.",
+)
+@click.option(
     "--input_binary",
     "-ib",
     is_flag=True,
@@ -203,6 +209,7 @@ def layout_cli(
     full_layout,
     tables,
     right2left,
+    enable_orientation,
     input_binary,
     allow_scaling,
     headers_off,
@@ -239,6 +246,7 @@ def layout_cli(
         full_layout=full_layout,
         tables=tables,
         right2left=right2left,
+        enable_orientation=enable_orientation,
         input_binary=input_binary,
         allow_scaling=allow_scaling,
         headers_off=headers_off,

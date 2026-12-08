@@ -55,7 +55,7 @@ class EynollahXmlWriter:
         self.image_width = image_width
         self.scale_x = 1.0
         self.scale_y = 1.0
-        self.rot90 = False
+        self.rot90 = 0
 
     @property
     def image_filename_stem(self) -> str:
@@ -73,7 +73,10 @@ class EynollahXmlWriter:
         poly = affinity.scale(poly, xfact=1 / self.scale_x, yfact=1 / self.scale_y, origin=(0, 0))
         if self.rot90:
             # undo np.rot90 on input array to make consistent with original image
-            poly = affinity.translate(affinity.rotate(poly, 90, origin=(0, 0)), self.image_width, 0)
+            poly = affinity.translate(
+                affinity.rotate(poly, -90 * self.rot90, origin=(0, 0)),
+                self.image_width if self.rot90 in (2, 3) else 0,
+                self.image_height if self.rot90 in (2, 1) else 0)
         poly = make_valid(ensure_polygon(clip_by_rect(poly, 0, 0, self.image_width, self.image_height)))
         return points_from_polygon(poly.exterior.coords[:-1])
 
@@ -121,7 +124,7 @@ class EynollahXmlWriter:
     ):
         self.logger.debug('enter build_pagexml')
         if self.rot90:
-            self.logger.info('images and coordinates were rotated by 90° during processing')
+            self.logger.info('images and coordinates were rotated by %d° CW during processing', self.rot90 * 90)
         def to180range(angle):
             return 180 - (180 - angle) % 360
 
@@ -131,24 +134,15 @@ class EynollahXmlWriter:
         pcgts.Metadata.Comments = "num_col %d" % num_col
         if img_bin is not None:
             if self.rot90:
-                img_bin = np.rot90(img_bin, k=-1)
+                img_bin = np.rot90(img_bin, k=self.rot90)
             img_alt = AlternativeImageType(filename=img_bin, # will be replaced later
                                            comments="binarized")
             pcgts.Page.add_AlternativeImage(img_alt)
         custom = "num_col:%d; " % num_col
-        if self.rot90:
-            # rot90: page had mostly regions with mostly vertical textlines,
-            #        so input rotated CCW by 90° and re-run;
-            #        but we cannot on principle tell CW or CCW apart;
-            #        so this must be disambiguated by OCR afterwards
-            # (by trying to rotate a few lines by 180° before recognition,
-            #  and if this yields a consistent confidence boost, then
-            #  adding 180° to Page/@orientation, reversing ReadingOrder and
-            #  reversing order of lines within all regions before running
-            #  recognition fully; finally, regardless, removing this tag)
-            custom += 'maybe_upside_down: true; '
         pcgts.Page.set_custom('layout {%s} ' % custom)
-        pcgts.Page.set_orientation(to180range(-page.skew - 90 * self.rot90))
+        if not num_col:
+            pcgts.Page.set_type("blank")
+        pcgts.Page.set_orientation(to180range(-page.skew + 90 * self.rot90))
         pcgts.Page.set_Border(BorderType(Coords=CoordsType(
             points=self.calculate_points(page.contour))))
         x, y, _, _ = cv2.boundingRect(page.contour)
@@ -162,7 +156,7 @@ class EynollahXmlWriter:
                 id=counter.next_region_id, type_='paragraph',
                 Coords=CoordsType(points=self.calculate_points(region.contour, offset, 6),
                                   conf=region.conf),
-                orientation=to180range(-region.skew - 90 * self.rot90)
+                orientation=to180range(-region.skew + 90 * self.rot90),
             )
             if abs(region.skew) > 45:
                 # 45°: region had mostly vertical textlines,
@@ -182,7 +176,7 @@ class EynollahXmlWriter:
                 id=counter.next_region_id, type_='heading',
                 Coords=CoordsType(points=self.calculate_points(region.contour, offset, 6),
                                   conf=region.conf),
-                orientation=to180range(-region.skew - 90 * self.rot90)
+                orientation=to180range(-region.skew + 90 * self.rot90),
             )
             if abs(region.skew) > 45:
                 textregion.set_custom('layout {maybe_upside_down: true; }')
@@ -194,7 +188,7 @@ class EynollahXmlWriter:
                 id=counter.next_region_id, type_='drop-capital',
                 Coords=CoordsType(points=self.calculate_points(region.contour, offset, 6),
                                   conf=region.conf),
-                orientation=to180range(-region.skew - 90 * self.rot90)
+                orientation=to180range(-region.skew + 90 * self.rot90),
             )
             self.serialize_lines_in_region(textregion, offset, counter, [region])
             pcgts.Page.add_TextRegion(textregion)
@@ -204,7 +198,7 @@ class EynollahXmlWriter:
                 id=counter.next_region_id, type_='marginalia',
                 Coords=CoordsType(points=self.calculate_points(region.contour, offset, 6),
                                   conf=region.conf),
-                orientation=to180range(-region.skew - 90 * self.rot90)
+                orientation=to180range(-region.skew + 90 * self.rot90),
             )
             custom = "sub_type:margi_left; "
             if abs(region.skew) > 45:
@@ -218,7 +212,7 @@ class EynollahXmlWriter:
                 id=counter.next_region_id, type_='marginalia',
                 Coords=CoordsType(points=self.calculate_points(region.contour, offset, 6),
                                   conf=region.conf),
-                orientation=to180range(-region.skew - 90 * self.rot90)
+                orientation=to180range(-region.skew + 90 * self.rot90),
             )
             custom = "sub_type:margi_right; "
             if abs(region.skew) > 45:
@@ -231,18 +225,18 @@ class EynollahXmlWriter:
             table = TableRegionType(
                 id=counter.next_region_id,
                 Coords=CoordsType(points=self.calculate_points(region.contour, offset, 6),
-                                  conf=region.conf))
-            if self.rot90:
-                table.set_orientation(-90)
+                                  conf=region.conf),
+                orientation=to180range(90 * self.rot90),
+            )
             pcgts.Page.add_TableRegion(table)
 
         for region in images:
             image = ImageRegionType(
                 id=counter.next_region_id,
                 Coords=CoordsType(points=self.calculate_points(region.contour, offset, 2),
-                                  conf=region.conf))
-            if self.rot90:
-                image.set_orientation(-90)
+                                  conf=region.conf),
+                orientation=to180range(90 * self.rot90),
+            )
             pcgts.Page.add_ImageRegion(image)
 
         for region in seplines:

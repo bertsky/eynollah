@@ -27,6 +27,9 @@
         "model_overrides": {
           "type": "object",
           "properties": {
+            "orientation": {
+              "type": "object"
+            },
             "binarization": {
               "type": "object"
             },
@@ -99,6 +102,11 @@
           "type": "boolean",
           "default": false,
           "description": "skip regions, only run textlines, stuffing them in a single text region for the entire page"
+        },
+        "enable_orientation": {
+          "type": "boolean",
+          "default": false,
+          "description": "first classify input image regarding rotation by 90° multiples or being empty"
         },
         "binarize": {
           "type": "boolean",

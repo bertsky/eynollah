@@ -27,6 +27,7 @@ class EynollahProcessor(Processor):
             allow_enhancement=self.parameter['allow_enhancement'],
             curved_line=self.parameter['curved_line'],
             right2left=self.parameter['right_to_left'],
+            enable_orientation=self.parameter['enable_orientation'],
             reading_order_machine_based=self.parameter['reading_order_machine_based'],
             ignore_page_extraction=self.parameter['ignore_page_extraction'],
             skip_layout_and_reading_order=self.parameter['skip_layout_and_reading_order'],

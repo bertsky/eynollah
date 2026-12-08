@@ -50,6 +50,12 @@ import click
     help="upper limit of columns in document image; 0 means autodetected from model",
 )
 @click.option(
+    "--enable-orientation",
+    "-eo",
+    is_flag=True,
+    help="First classify input image regarding rotation by 90° multiples or being empty.",
+)
+@click.option(
     "--enable_deskewing",
     "-ed",
     is_flag=True,
@@ -65,6 +71,7 @@ def extract_page_cli(
     input_binary,
     num_col_upper,
     num_col_lower,
+    enable_orientation,
     enable_deskewing,
 ):
     """
@@ -78,6 +85,7 @@ def extract_page_cli(
         input_binary=input_binary,
         num_col_upper=num_col_upper,
         num_col_lower=num_col_lower,
+        enable_orientation=enable_orientation,
         enable_deskewing=enable_deskewing,
     )
     extractor.run(overwrite=overwrite,

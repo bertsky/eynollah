@@ -113,6 +113,7 @@ class Eynollah:
         full_layout : bool = False,
         tables : bool = False,
         right2left : bool = False,
+        enable_orientation : bool = False,
         input_binary : bool = False,
         allow_scaling : bool = False,
         headers_off : bool = False,
@@ -139,6 +140,7 @@ class Eynollah:
         self.full_layout = full_layout
         self.tables = tables
         self.right2left = right2left
+        self.enable_orientation = enable_orientation
         # --input-binary sensible if image is very dark, if layout is not working.
         self.input_binary = input_binary
         self.allow_scaling = allow_scaling
@@ -171,6 +173,8 @@ class Eynollah:
             "page",
             #"region"
         ]
+        if self.enable_orientation:
+            loadable.append("orientation")
         if self.input_binary:
             loadable.append("binarization") # todo: binarization_patched
         loadable.append("textline") # textline_patched
@@ -1006,6 +1010,21 @@ class Eynollah:
                                      num_col_classifier))
         return num_col, num_col_classifier
 
+    def run_orientation(self, image, min_conf=0.7):
+        _, height_model, width_model, _ = self.model_zoo.get("orientation").input_shape
+        img = self.imread(image) / 255.
+        img = resize_image(img, height_model, width_model)
+
+        pred = self.model_zoo.get("orientation").predict(img[np.newaxis], verbose=0)[0]
+        orientation = np.argmax(pred)
+        conf = np.max(pred)
+        self.logger.info("Found orientation '%s' with confidence %d%%",
+                         ["upright", "left", "upside_down", "right", "empty"][orientation],
+                         conf * 100)
+        if conf > min_conf:
+            return orientation
+        return 0
+
     def run_enhancement(self, image):
         t_in = time.time()
         self.logger.info("Resizing and enhancing image...")
@@ -1564,8 +1583,6 @@ class Eynollah:
                    img_filename: str,
                    dir_out: str | None = None,
                    overwrite: bool = False,
-                   rot90: bool = False,
-                   rot90_min_confidence: float = 0.,
                    img_pil=None,
                    pcgts=None,
     ) -> bool:
@@ -1613,11 +1630,6 @@ class Eynollah:
             image_width=image['img'].shape[1],
             image_height=image['img'].shape[0],
             pcgts=pcgts)
-        if rot90:
-            for key in image:
-                if key.startswith('img'):
-                    image[key] = np.rot90(image[key]) # or k=3?
-            writer.rot90 = True
 
         if os.path.exists(writer.output_filename):
             if overwrite:
@@ -1627,6 +1639,33 @@ class Eynollah:
                 return False
 
         self.logger.info(f"Processing file: {writer.image_filename}")
+
+        if self.enable_orientation:
+            self.logger.info("Step 0/5: Orientation")
+            orientation = self.run_orientation(image)
+            if orientation == 4:
+                self.logger.info("Detected empty image - generating empty PAGE-XML")
+                h = writer.image_height
+                w = writer.image_width
+                page = Region(np.array([[[0, 0]],
+                                        [[w, 0]],
+                                        [[w, h]],
+                                        [[0, h]]]))
+                pcgts = writer.build_pagexml(
+                    page=page,
+                    num_col=0
+                )
+                if writer.pcgts is None:
+                    writer.write_pagexml(pcgts)
+                self.logger.info("Job done in %.1fs", time.time() - t0)
+                return True
+
+            if orientation:
+                for key in image:
+                    if key.startswith('img'):
+                        image[key] = np.rot90(image[key], k=-orientation)
+                writer.rot90 = orientation
+
         self.logger.info("Step 1/5: Image Enhancement")
 
         num_col_classifier, num_column_is_classified = self.run_enhancement(image)
@@ -1856,33 +1895,6 @@ class Eynollah:
         confidence_rate = line_confident_area / line_total_area
         self.logger.debug("text 90° likelihood is %d%%", reflection_rate * 100)
         self.logger.debug("text confidence is %d%%", confidence_rate * 100)
-        if rot90:
-            if confidence_rate < rot90_min_confidence:
-                # recursive call did not meet expected confidence boost,
-                # so continue with the original call
-                self.logger.warning("No confidence boost (%d%%) for ±90° rotation, continuing '%s'",
-                                    confidence_rate * 100, image['name'])
-                return False
-        elif total_area and reflection_rate > 0.25:
-            # area-weighted rate of >45° regions is more than 25%
-            # (we cannot use 50% here, because the textline model
-            #  is itself not 100% reliable at detecting vertical lines)
-            self.logger.warning("Detected likely ±90° rotation (%d%%), restarting '%s'",
-                                reflection_rate * 100, image['name'])
-            def attenuate(x, a=0.5):
-                return (np.exp(-a * x) - 1) / (np.exp(-a) - 1)
-            if self.run_single(img_filename,
-                               dir_out=dir_out,
-                               overwrite=overwrite,
-                               img_pil=img_pil,
-                               pcgts=pcgts,
-                               # re-run the page with images reflected,
-                               # but require getting a confidence boost
-                               rot90=True,
-                               rot90_min_confidence=attenuate(confidence_rate)):
-                # reflected images do indeed yield better result
-                # and have been written
-                return True
 
         (marginals_left,
          marginals_right) = self.separate_marginals_and_order(

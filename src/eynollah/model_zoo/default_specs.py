@@ -10,6 +10,14 @@ def dist_url(dist_name: str="layout") -> str:
 DEFAULT_MODEL_SPECS = EynollahModelSpecSet([
 
     EynollahModelSpec(
+        category="orientation",
+        variant='',
+        filename="models_eynollah/eynollah-orientation_20261206",
+        dist_url=dist_url(),
+        type='Keras',
+    ),
+
+    EynollahModelSpec(
         category="enhancement",
         variant='',
         filename="models_eynollah/eynollah-enhancement_20210425",

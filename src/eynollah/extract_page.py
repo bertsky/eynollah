@@ -36,6 +36,7 @@ class EynollahPageExtractor(Eynollah):
         tables : bool = False,
         curved_line : bool = False,
         allow_enhancement : bool = False,
+        enable_orientation : bool = False,
         enable_deskewing : bool = False,
     ):
         self.logger = logging.getLogger('eynollah.extract_page')
@@ -59,6 +60,7 @@ class EynollahPageExtractor(Eynollah):
             self.num_col_lower = int(num_col_lower)
         else:
             self.num_col_lower = num_col_lower
+        self.enable_orientation = enable_orientation
         self.enable_deskewing = enable_deskewing
 
         # for parallelization of CPU-intensive tasks:
@@ -76,6 +78,8 @@ class EynollahPageExtractor(Eynollah):
             "col_classifier",
             "page",
         ]
+        if self.enable_orientation:
+            loadable.append("orientation")
         if self.input_binary:
             loadable.append("binarization")
         if self.enable_deskewing:
@@ -134,6 +138,33 @@ class EynollahPageExtractor(Eynollah):
                 return
 
         self.logger.info(f"Processing file: {writer.image_filename}")
+
+        if self.enable_orientation:
+            self.logger.info("Step 0/5: Orientation")
+            orientation = self.run_orientation(image)
+            if orientation == 5:
+                self.logger.info("Detected empty image - generating empty PAGE-XML")
+                h = writer.image_height
+                w = writer.image_width
+                page = Region(np.array([[[0, 0]],
+                                        [[w, 0]],
+                                        [[w, h]],
+                                        [[0, h]]]))
+                pcgts = writer.build_pagexml(
+                    page=page,
+                    num_col=0
+                )
+                if writer.pcgts is None:
+                    writer.write_pagexml(pcgts)
+                self.logger.info("Job done in %.1fs", time.time() - t0)
+                return True
+
+            if orientation:
+                for key in image:
+                    if key.startswith('img'):
+                        image[key] = np.rot90(image[key], k=-orientation)
+                writer.rot90 = orientation
+
         self.logger.info("Step 1/5: Image Enhancement")
 
         num_col_classifier, _ = self.run_enhancement(image)
@@ -165,5 +196,6 @@ class EynollahPageExtractor(Eynollah):
             img_bin=self.imread(image, binary=True) if self.input_binary else None,
             num_col=num_col_classifier,
         )
-        writer.write_pagexml(pcgts)
+        if writer.pcgts is None:
+            writer.write_pagexml(pcgts)
         self.logger.info("Job done in %.1fs", time.time() - t0)
