@@ -82,6 +82,7 @@ def extract_page_cli(
     from ..extract_page import EynollahPageExtractor
     extractor = EynollahPageExtractor(
         model_zoo=ctx.obj.model_zoo,
+        device=ctx.obj.device,
         input_binary=input_binary,
         num_col_upper=num_col_upper,
         num_col_lower=num_col_lower,

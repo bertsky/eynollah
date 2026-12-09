@@ -91,6 +91,7 @@ def extract_images_cli(
     from ..extract_images import EynollahImageExtractor
     extractor = EynollahImageExtractor(
         model_zoo=ctx.obj.model_zoo,
+        device=ctx.obj.device,
         enable_plotting=enable_plotting,
         input_binary=input_binary,
         ignore_page_extraction=ignore_page_extraction,

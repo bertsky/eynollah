@@ -26,51 +26,24 @@ class EynollahPageExtractor(Eynollah):
         self,
         *,
         model_zoo: EynollahModelZoo,
-        enable_plotting : bool = False,
+        device: str = '',
         input_binary : bool = False,
-        ignore_page_extraction : bool = False,
-        skip_layout_and_reading_order : bool = True,
-        num_col_upper : int | None = None,
-        num_col_lower : int | None = None,
-        full_layout : bool = False,
-        tables : bool = False,
-        curved_line : bool = False,
-        allow_enhancement : bool = False,
+        num_col_upper : int = 0,
+        num_col_lower : int = 0,
         enable_orientation : bool = False,
         enable_deskewing : bool = False,
     ):
-        self.logger = logging.getLogger('eynollah.extract_page')
-        self.model_zoo = model_zoo
-        self.plotter = None
-        self.tables = tables
-        self.curved_line = curved_line
-        self.allow_enhancement = allow_enhancement
-        
-        self.enable_plotting = enable_plotting
-        # --input-binary sensible if image is very dark, if layout is not working.
-        self.input_binary = input_binary
-        self.full_layout = full_layout
-        self.ignore_page_extraction = ignore_page_extraction
-        self.skip_layout_and_reading_order = skip_layout_and_reading_order
-        if num_col_upper:
-            self.num_col_upper = int(num_col_upper)
-        else:
-            self.num_col_upper = num_col_upper
-        if num_col_lower:
-            self.num_col_lower = int(num_col_lower)
-        else:
-            self.num_col_lower = num_col_lower
-        self.enable_orientation = enable_orientation
         self.enable_deskewing = enable_deskewing
-
-        # for parallelization of CPU-intensive tasks:
-        self.executor = ProcessPoolExecutor(max_workers=cpu_count())
-
-        t_start = time.time()
-
-        self.logger.info("Loading models...")
-        self.setup_models()
-        self.logger.info(f"Model initialization complete ({time.time() - t_start:.1f}s)")
+        super().__init__(
+            model_zoo=model_zoo,
+            device=device,
+            skip_layout_and_reading_order=True,
+            input_binary=input_binary,
+            num_col_upper=num_col_upper,
+            num_col_lower=num_col_lower,
+            enable_orientation=enable_orientation,
+            logger=logging.getLogger('eynollah.extract_page'),
+        )
 
     def setup_models(self, device=''):
 
@@ -184,7 +157,7 @@ class EynollahPageExtractor(Eynollah):
 
         if self.enable_deskewing:
             t2 = time.time()
-            _, _, _, _, _, textline_mask, _, _ = self.get_early_layout(
+            textline_mask, _ = self.get_early_layout(
                 image['img_res'], num_col_classifier)
             page.skew = self.run_deskew(
                 textline_mask, num_col_classifier)

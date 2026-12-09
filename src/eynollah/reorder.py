@@ -45,28 +45,21 @@ class Reorder(Eynollah):
             logger : logging.Logger | None = None,
             device: str = '',
             model_based: bool = True,
-            # also expose these on CLI?
-            ignore_page_extraction: bool = False,
-            right2left : bool = False,
-            input_binary: bool = False,
-            num_col_upper: int = 0,
-            num_col_lower: int = 0,
             min_area: float = 0.,
+            # also expose these on CLI?
+            right2left : bool = False,
     ):
-        self.logger = logger or logging.getLogger('eynollah.reorder')
-        self.model_based = model_based
-        self.ignore_page_extraction = ignore_page_extraction
-        self.tables = True # for find_num_col
-        self.right2left = right2left
-        self.input_binary = input_binary
-        self.num_col_upper = num_col_upper
-        self.num_col_lower = num_col_lower
         self.min_area = min_area
-        self.model_zoo = model_zoo
-        self.setup_models(device=device)
+        super().__init__(
+            model_zoo=model_zoo,
+            device=device,
+            reading_order_machine_based=model_based,
+            right2left=right2left,
+            logger=logging.getLogger('eynollah.reorder'),
+        )
 
     def setup_models(self, device=''):
-        if self.model_based:
+        if self.reading_order_machine_based:
             loadable = ['reading_order']
         else:
             loadable = ['page', 'col_classifier']
@@ -289,7 +282,7 @@ class Reorder(Eynollah):
 
         self.logger.debug("ordering %d paragraphs, %d headings and %d drop-capitals",
                           len(para_ids), len(head_ids), len(drop_ids))
-        if self.model_based:
+        if self.reading_order_machine_based:
             marg = [Region(cont) for cont in marg_cont]
             marg_l, marg_r = self.separate_marginals_and_order(
                 marg, width // 2)

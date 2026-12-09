@@ -20,20 +20,19 @@ class Enhancer(Eynollah):
             self,
             *,
             model_zoo: EynollahModelZoo,
+            device: str = '',
             num_col_upper: int = 0,
             num_col_lower: int = 0,
             save_org_scale: bool = False,
-            device: str = '',
     ):
         self.save_org_scale = save_org_scale
-        self.num_col_upper = int(num_col_upper)
-        self.num_col_lower = int(num_col_lower)
-        self.input_binary = False
-        self.ignore_page_extraction = False
-            
-        self.logger = logging.getLogger('eynollah.enhance')
-        self.model_zoo = model_zoo
-        self.setup_models(device=device)
+        super().__init__(
+            model_zoo=model_zoo,
+            device=device,
+            num_col_upper=num_col_upper,
+            num_col_lower=num_col_lower,
+            logger=logging.getLogger('eynollah.enhance'),
+        )
 
     def setup_models(self, device=''):
         loadable = ['enhancement', 'col_classifier', 'page']

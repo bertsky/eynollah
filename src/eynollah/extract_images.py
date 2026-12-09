@@ -29,49 +29,25 @@ class EynollahImageExtractor(Eynollah):
         self,
         *,
         model_zoo: EynollahModelZoo,
+        device: str = '',
         enable_plotting : bool = False,
         input_binary : bool = False,
         ignore_page_extraction : bool = False,
-        num_col_upper : int | None = None,
-        num_col_lower : int | None = None,
-        full_layout : bool = False,
-        tables : bool = False,
-        curved_line : bool = False,
-        allow_enhancement : bool = False,
-        
+        num_col_upper : int = 0,
+        num_col_lower : int = 0,
     ):
-        self.logger = logging.getLogger('eynollah.extract_images')
-        self.model_zoo = model_zoo
-        self.plotter = None
-        self.tables = tables
-        self.curved_line = curved_line
-        self.allow_enhancement = allow_enhancement
-        
-        self.enable_plotting = enable_plotting
-        # --input-binary sensible if image is very dark, if layout is not working.
-        self.input_binary = input_binary
-        self.ignore_page_extraction = ignore_page_extraction
-        self.full_layout = full_layout
-        if num_col_upper:
-            self.num_col_upper = int(num_col_upper)
-        else:
-            self.num_col_upper = num_col_upper
-        if num_col_lower:
-            self.num_col_lower = int(num_col_lower)
-        else:
-            self.num_col_lower = num_col_lower
-
-        # for parallelization of CPU-intensive tasks:
-        self.executor = ProcessPoolExecutor(max_workers=cpu_count())
-
-        t_start = time.time()
-
-        self.logger.info("Loading models...")
-        self.setup_models()
-        self.logger.info(f"Model initialization complete ({time.time() - t_start:.1f}s)")
+        super().__init__(
+            model_zoo=model_zoo,
+            device=device,
+            enable_plotting=enable_plotting,
+            input_binary=input_binary,
+            ignore_page_extraction=ignore_page_extraction,
+            num_col_upper=num_col_upper,
+            num_col_lower=num_col_lower,
+            logger=logging.getLogger('eynollah.extract_images'),
+        )
 
     def setup_models(self, device=''):
-
         loadable = [
             "col_classifier",
             "page",
