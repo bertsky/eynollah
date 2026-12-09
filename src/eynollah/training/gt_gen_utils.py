@@ -721,7 +721,7 @@ def read_xml(xml_file,
              label_marg=3,
              label_imgs=4,
              # no drop-capital in RO model, yet
-             label_drop=4,
+             #label_drop=,
              label_seps=5,
 ):
     file_name = Path(xml_file).stem
@@ -752,18 +752,15 @@ def read_xml(xml_file,
         ps_bbox = [0, 0, None, None]
 
     co_text = {name: [] for name in ALL_DEFINED_TEXTREGION_TYPES}
-    co_sep = []
-    co_img = []
-    co_tab = []
+    co_seps = []
+    co_imgs = []
+    co_tabs = []
     co_graphic = {name: [] for name in ALL_DEFINED_GRAPHIC_TYPES}
-    co_noi = []
-
-    tx_text = {name: [] for name in ALL_DEFINED_TEXTREGION_TYPES}
-    tx_img = []
-    tx_tab = []
-    tx_noi = []
 
     id_text = {name: [] for name in ALL_DEFINED_TEXTREGION_TYPES}
+    id_graphic = {name: [] for name in ALL_DEFINED_GRAPHIC_TYPES}
+    id_imgs = []
+    id_tabs = []
 
     for node in root1.iter():
         if not node.tag.endswith('Region'):
@@ -778,12 +775,8 @@ def read_xml(xml_file,
                     continue
                 if subtype == 'header':
                     subtype = 'heading'
-                if subtype not in ['paragraph',
-                                   'drop-capital',
+                if subtype not in ['drop-capital',
                                    'heading',
-                                   #'page-number',
-                                   #'catch-word',
-                                   'signature-mark',
                                    'marginalia',
                 ]:
                     subtype = 'paragraph'
@@ -793,7 +786,6 @@ def read_xml(xml_file,
                     text = vv.text
             co_text[subtype].append(p_h)
             id_text[subtype].append(node.attrib['id'])
-            tx_text[subtype].append(text)
 
         elif node.tag.endswith('}GraphicRegion'):
             subtype = 'decoration'
@@ -801,26 +793,22 @@ def read_xml(xml_file,
                 subtype = node.attrib.get('type', 'decoration')
                 if subtype not in ALL_DEFINED_GRAPHIC_TYPES:
                     continue
-                if subtype not in ['decoration',
-                                   'handwritten-annotation',
+                if subtype not in ['handwritten-annotation',
                 ]:
                     subtype = 'decoration'
             co_graphic[subtype].append(p_h)
+            id_graphic[subtype].append(node.attrib['id'])
 
         elif node.tag.endswith('}ImageRegion'):
-            co_img.append(p_h)
-            tx_img.append(' ')
+            co_imgs.append(p_h)
+            id_imgs.append(node.attrib['id'])
 
         elif node.tag.endswith('}SeparatorRegion'):
-            co_sep.append(p_h)
+            co_seps.append(p_h)
 
         elif node.tag.endswith('}TableRegion'):
-            co_tab.append(p_h)
-            tx_tab.append(' ')
-
-        elif node.tag.endswith('}NoiseRegion'):
-            co_noi.append(p_h)
-            tx_noi.append(' ')
+            co_tabs.append(p_h)
+            id_tabs.append(node.attrib['id'])
 
     img = np.zeros((y_len, x_len))
     if len(co_text['paragraph']):
@@ -829,24 +817,32 @@ def read_xml(xml_file,
         cv2.fillPoly(img, pts=co_text['heading'], color=label_head)
     if len(co_text['marginalia']):
         cv2.fillPoly(img, pts=co_text['marginalia'], color=label_marg)
-    # rs: signature-mark?
-    # rs: drop-capital?
-    if len(co_img):
-        cv2.fillPoly(img, pts=co_img, color=label_imgs)
-    if len(co_sep):
-        cv2.fillPoly(img, pts=co_sep, color=label_seps)
+
+    co_imgs.extend(co_graphic['decoration'])
+    co_imgs.extend(co_graphic['handwritten-annotation'])
+    if len(co_imgs):
+        cv2.fillPoly(img, pts=co_imgs, color=label_imgs)
+    id_imgs.extend(id_graphic['decoration'])
+    id_imgs.extend(id_graphic['handwritten-annotation'])
+
+    if len(co_seps):
+        cv2.fillPoly(img, pts=co_seps, color=label_seps)
 
     return (tree1,
             root1,
             ps_bbox,
             file_name,
-            id_text['paragraph'],
+            id_text['paragraph'] +
+            id_text['drop-capital'] +
+            id_text['marginalia'] +
+            id_imgs +
+            id_tabs,
             id_text['heading'],
-            co_text['paragraph'],
+            co_text['paragraph'] +
+            co_text['marginalia'] +
+            co_imgs +
+            co_tabs,
             co_text['heading'],
-            # rs: signature-mark?
-            # rs: drop-capital?
-            # FIXME rs: also extract/return marginalia, drop-cap, tables, images
             tot_region_ref,
             x_len,
             y_len,

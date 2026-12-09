@@ -249,17 +249,16 @@ def machine_based_reading_order(
         xml_file = dir_xml / ind_xml
 
         (_, _, _, f_name,
-         id_para, id_head,
-         co_para, co_head,
+         id_other, id_head,
+         co_other, co_head,
          tot_region_ref,
          x_len, y_len,
          index_tot_regions,
          img_poly) = read_xml(xml_file)
 
-        id_all_text = id_para + id_head
-        co_all_text = co_para + co_head
-        # FIXME rs: add all the others
-        # as in Eynollah.run_order_of_regions_with_model()
+        id_all_text = id_other + id_head
+        co_all_text = co_other + co_head
+        # FIXME: reuse Eynollah.run_order_of_regions_with_model()
 
         (_, cy_head,
          x_min_head,
