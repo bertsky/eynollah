@@ -260,6 +260,10 @@ def _to_categorical(n_classes, seg):
     seg = tf.squeeze(seg, axis=-1)
     return one_hot(seg, n_classes)
 
+def _to_ROfloat(img):
+    norm = tf.constant([[[3., 5., 3.]]], dtype=tf.float32)
+    return tf.cast(img, tf.float32) / norm
+
 def _apply_pos(fun, pos):
     def newfun(*args):
         res = fun(args[pos])
@@ -861,7 +865,7 @@ def run(_config,
                 _log.info("reloaded weights from %s", dir_of_start_model)
 
         #f1score_tot = [0]
-        model.compile(loss="binary_cross_entropy",
+        model.compile(loss="binary_crossentropy",
                       #optimizer=SGD(learning_rate=0.01, momentum=0.9),
                       optimizer=Adam(learning_rate=0.0001), # rs: why not learning_rate?
                       metrics=['accuracy'])
@@ -881,11 +885,21 @@ def run(_config,
         if save_interval:
             callbacks.append(SaveWeightsAfterSteps(save_interval, dir_output, _config))
 
-        trainXY = generate_arrays_from_folder_reading_order(
-            dir_flow_train_labels, dir_flow_train_imgs,
-            n_batch, input_height, input_width, n_classes,
-            theta, augmentation)
-
+        def gen():
+            return generate_arrays_from_folder_reading_order(
+                dir_flow_train_labels,
+                dir_flow_train_imgs,
+                **_config
+            )
+        trainXY = (
+            tf.data.Dataset.from_generator(
+                gen, output_signature=(
+                    tf.TensorSpec(shape=(input_height, input_width, 3), dtype=tf.uint8),
+                    tf.TensorSpec(shape=(), dtype=tf.int64)))
+            .map(_apply_pos(_to_ROfloat, 0), num_parallel_calls=tf.data.AUTOTUNE)
+            .batch(n_batch, drop_remainder=True, num_parallel_calls=tf.data.AUTOTUNE)
+            .prefetch(tf.data.AUTOTUNE)
+        )
         history = model.fit(trainXY,
                             steps_per_epoch=num_rows / n_batch,
                             verbose=1,

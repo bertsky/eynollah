@@ -508,52 +508,23 @@ def IoU(Yi, y_predi):
 def generate_arrays_from_folder_reading_order(
         classes_file_dir,
         modal_dir,
-        n_batch,
-        height,
-        width,
-        n_classes,
-        theta,
-        augmentation=False,
+        **kwargs
 ):
     all_labels_files = os.listdir(classes_file_dir)
-    ret_x = np.zeros((n_batch, height, width, 3))#.astype(np.int16)
-    ret_y = np.zeros((n_batch, n_classes)).astype(np.int16)
-    batchcount = 0
     while True:
         for file_name in all_labels_files:
             file_stem = os.path.splitext(file_name)[0]
             img = cv2.imread(os.path.join(modal_dir, file_stem + '.png'))
             label_class = int(np.load(os.path.join(classes_file_dir, file_name)))
 
-            ret_x[batchcount, :, :, 0] = img[:, :, 0] / 3.0
-            ret_x[batchcount, :, :, 2] = img[:, :, 2] / 3.0
-            ret_x[batchcount, :, :, 1] = img[:, :, 1] / 5.0
-            ret_y[batchcount, :] =  label_class
+            yield img, label_class
 
-            batchcount += 1
-            if batchcount >= n_batch:
-                yield ret_x, ret_y
-                ret_x[:] = 0
-                ret_y[:] = 0
-                batchcount = 0
-
-            if augmentation:
-                for theta_i in theta:
+            if kwargs.get('augmentation', False):
+                for theta_i in kwargs.get('theta', []):
                     img_rot = rotation_not_90_func_single_image(img, theta_i)
-                    img_rot = resize_image(img_rot, height, width)
+                    img_rot = resize_image(img_rot, kwargs['input_height'], kwargs['input_width'])
 
-                    ret_x[batchcount, :, :, 0] = img_rot[:, :, 0] / 3.0
-                    ret_x[batchcount, :, :, 2] = img_rot[:, :, 2] / 3.0
-                    ret_x[batchcount, :, :, 1] = img_rot[:, :, 1] / 5.0
-                    ret_y[batchcount, :] =  label_class
-
-                    batchcount += 1
-                    if batchcount >= n_batch:
-                        yield ret_x, ret_y
-                        ret_x[:] = 0
-                        ret_y[:] = 0
-                        batchcount = 0
-
+                    yield img_rot, label_class
 
 # TODO: Use otsu_copy from utils
 def otsu_copy(img):
