@@ -9,7 +9,6 @@ import click
     help="input image filename",
     type=click.Path(exists=True, dir_okay=False),
 )
-
 @click.option(
     "--out",
     "-o",
@@ -45,7 +44,9 @@ import click
     "--input_binary",
     "-ib",
     is_flag=True,
-    help="In general, eynollah uses RGB as input, but if the input document is very dark, very bright or for any other reason you can turn on internal binarization here. When set, eynollah will binarize the RGB input document first.",
+    help="In general, eynollah uses RGB as input, but if the input document is "
+    "very dark, very bright or for any other reason you can turn on internal binarization here. \n"
+    "When set, eynollah will binarize the RGB input document first.",
 )
 @click.option(
     "--ignore_page_extraction",
@@ -85,8 +86,9 @@ def extract_images_cli(
     Detect image regions only
     """
     assert enable_plotting or not save_images, "Plotting with -si also requires -ep"
-    assert not enable_plotting  or save_images, "Plotting with -ep also requires -si"
-    assert bool(image) != bool(dir_in), "Either -i (single input) or -di (directory) must be provided, but not both."
+    assert not enable_plotting or save_images, "Plotting with -ep also requires -si"
+    assert bool(image) != bool(dir_in), \
+        "Either -i (single input) or -di (directory) must be provided, but not both."
 
     from ..extract_images import EynollahImageExtractor
     extractor = EynollahImageExtractor(
@@ -99,9 +101,9 @@ def extract_images_cli(
         num_col_lower=num_col_lower,
     )
     extractor.run(overwrite=overwrite,
-                 image_filename=image,
-                 dir_in=dir_in,
-                 dir_out=out,
-                 dir_of_cropped_images=save_images,
+                  image_filename=image,
+                  dir_in=dir_in,
+                  dir_out=out,
+                  dir_of_cropped_images=save_images,
     )
 

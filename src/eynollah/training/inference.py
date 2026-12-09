@@ -268,7 +268,9 @@ def print_means(n_classes, IoUs, F1s):
 @click.option(
     "--device",
     "-D",
-    help="placement of computations for the model; if none (default), will try to use the first available GPU or fall back to CPU; set string to force using a device (e.g. 'GPU0' or 'CPU')",
+    help="placement of computations for the model; if none (default), "
+    "will try to use the first available GPU or fall back to CPU; "
+    "set string to force using a device (e.g. 'GPU0' or 'CPU')",
 )
 @click.option(
     "--model",
@@ -329,14 +331,16 @@ def print_means(n_classes, IoUs, F1s):
 @click.option(
     "--min_area",
     "-min",
-    help="minimum area of regions (relative to page) considered for reading order detection; zero (default) means all",
+    help="minimum area of regions (relative to page) considered for reading order detection; "
+    "zero (default) means all",
     type=click.FloatRange(min=0., max=1.),
     default=0.,
 )
 @click.option(
     "--class_names",
     "-C",
-    help="pass these as comma-separated argument (in numeric order of the classes) to be shown instead of integer results",
+    help="pass these as comma-separated argument (in numeric order of the classes) to be shown "
+    "instead of integer results",
 )
 def main(image, dir_in, device, model, task, patches, save, save_layout, ground_truth, min_area, class_names):
     assert image or dir_in, "Either a single input file -i or an input directory -di is required"

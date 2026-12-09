@@ -9,7 +9,6 @@ import click
     help="input image filename",
     type=click.Path(exists=True, dir_okay=False),
 )
-
 @click.option(
     "--out",
     "-o",
@@ -33,7 +32,9 @@ import click
     "--input_binary",
     "-ib",
     is_flag=True,
-    help="In general, eynollah uses RGB as input, but if the input document is very dark, very bright or for any other reason you can turn on internal binarization here. When set, eynollah will binarize the RGB input document first.",
+    help="In general, eynollah uses RGB as input, but if the input document is "
+    "very dark, very bright or for any other reason you can turn on internal binarization here. \n"
+    "When set, eynollah will binarize the RGB input document first.",
 )
 @click.option(
     "--num_col_upper",
@@ -77,7 +78,8 @@ def extract_page_cli(
     """
     Detect image regions only
     """
-    assert bool(image) != bool(dir_in), "Either -i (single input) or -di (directory) must be provided, but not both."
+    assert bool(image) != bool(dir_in), \
+        "Either -i (single input) or -di (directory) must be provided, but not both."
 
     from ..extract_page import EynollahPageExtractor
     extractor = EynollahPageExtractor(
@@ -90,8 +92,8 @@ def extract_page_cli(
         enable_deskewing=enable_deskewing,
     )
     extractor.run(overwrite=overwrite,
-                 image_filename=image,
-                 dir_in=dir_in,
-                 dir_out=out,
+                  image_filename=image,
+                  dir_in=dir_in,
+                  dir_out=out,
     )
 

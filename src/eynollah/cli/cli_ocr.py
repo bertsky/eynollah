@@ -18,13 +18,16 @@ import click
 @click.option(
     "--dir_in_bin",
     "-dib",
-    help="directory of binarized images (in addition to --dir_in for RGB images; filename stems must match the RGB image files, with '.png'). \n                                                                          Perform prediction using both RGB and binary images. This may improve results for certain document images.",
+    help="directory of binarized images (in addition to --dir_in for RGB images; "
+    "filename stems must match the RGB image files, with '.png'). \n"
+    "Perform prediction using both RGB and binary images. This may improve results for certain document images.",
     type=click.Path(exists=True, file_okay=False),
 )
 @click.option(
     "--dir_xmls",
     "-dx",
-    help="directory of input PAGE-XML files (in addition to --dir_in; filename stems must match the image files, with '.xml' suffix).",
+    help="directory of input PAGE-XML files (in addition to --dir_in; "
+    "filename stems must match the image files, with '.xml' suffix).",
     type=click.Path(exists=True, file_okay=False),
     required=True,
 )
@@ -52,14 +55,16 @@ import click
     "-j",
     default=0,
     type=click.IntRange(min=0),
-    help="number of parallel images to process (for --dir_in mode; also helps better utilise GPU if available); 0 means based on autodetected number of processor cores",
+    help="number of parallel images to process (for --dir_in mode; "
+    "also helps better utilise GPU if available); 0 means based on autodetected number of processor cores",
 )
 @click.option(
     "--halt-fail",
     "-H",
     default=0,
     type=click.FloatRange(min=0),
-    help="abort when number of failed images exceeds this value (if >=1) or ratio of failed over total images exceeds this value (if <1); 0 means ignore failures",
+    help="abort when number of failed images exceeds this value (if >=1) "
+    "or ratio of failed over total images exceeds this value (if <1); 0 means ignore failures",
 )
 @click.option(
     "--tr_ocr",
@@ -85,7 +90,8 @@ import click
     "-min_conf",
     default=0.3,
     type=click.FloatRange(min=0.0, max=1.0),
-    help="minimum OCR confidence threshold. Text lines with a lower confidence value will not be included in the output XML file.",
+    help="minimum OCR confidence threshold. Text lines with a lower confidence value "
+    "will not be included in the output XML file.",
 )
 @click.pass_context
 def ocr_cli(
@@ -107,7 +113,8 @@ def ocr_cli(
     """
     Recognize text with a CNN/RNN or transformer ML model.
     """
-    assert bool(image) != bool(dir_in), "Either -i (single image) or -di (directory) must be provided, but not both."
+    assert bool(image) != bool(dir_in), \
+        "Either -i (single image) or -di (directory) must be provided, but not both."
     from ..eynollah_ocr import Eynollah_ocr
     eynollah_ocr = Eynollah_ocr(
         model_zoo=ctx.obj.model_zoo,

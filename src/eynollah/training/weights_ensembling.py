@@ -8,12 +8,18 @@ import numpy as np
 os.environ['TF_USE_LEGACY_KERAS'] = '1' # avoid Keras 3 after TF 2.15
 os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
 
-from ocrd_utils import tf_disable_interactive_logs
-tf_disable_interactive_logs()
-import tensorflow as tf
-from tensorflow.keras.models import load_model
-import torch
-from transformers import VisionEncoderDecoderModel
+try:
+    from ocrd_utils import tf_disable_interactive_logs
+    tf_disable_interactive_logs()
+    import tensorflow as tf
+    from tensorflow.keras.models import load_model
+except:
+    pass
+try:
+    import torch
+    from transformers import VisionEncoderDecoderModel
+except:
+    pass
 
 from ..patch_encoder import (
     PatchEncoder,
@@ -23,7 +29,7 @@ from ..patch_encoder import (
 def run_ensembling(ls_models, out, framework):
     # model: Optional[VisionEncoderDecoderModel] = None
     # model_name: Optional[str] = None
-    if framework=="torch":
+    if framework == "torch":
         models = []
         sd_models = []
         
@@ -41,23 +47,22 @@ def run_ensembling(ls_models, out, framework):
             os.system('cp ' + cfgpath + " " + out)
         
     else:
-        weights=[]
+        weights = []
 
         for model_dir in ls_models:
-            model =  load_model(model_dir, compile=False, custom_objects={'PatchEncoder':PatchEncoder, 'Patches': Patches})
+            model =  load_model(model_dir, compile=False,
+                                custom_objects=dict(PatchEncoder=PatchEncoder,
+                                                    Patches=Patches))
             weights.append(model.get_weights())
-            
-        new_weights = list()
 
+        new_weights = list()
         for weights_list_tuple in zip(*weights):
             new_weights.append(
                 [np.array(weights_).mean(axis=0)\
                     for weights_ in zip(*weights_list_tuple)])
-            
-
 
         new_weights = [np.array(x) for x in new_weights]
-            
+
         model.set_weights(new_weights)
         model.save(out)
         if os.path.exists(cfgpath := os.path.join(ls_models[0], "config.json")):
@@ -89,7 +94,6 @@ def run_ensembling(ls_models, out, framework):
     type=click.Choice(['torch', 'tensorflow']),
     default="tensorflow"
 )
-
 def ensemble_cli(in_, out, framework):
     """
     mix multiple model weights

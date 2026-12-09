@@ -1,4 +1,5 @@
-# pylint: disable=too-many-locals,wrong-import-position,too-many-lines,too-many-statements,chained-comparison,fixme,broad-except,c-extension-no-member
+# pylint: disable=too-many-locals,wrong-import-position,too-many-lines,too-many-statements
+# pylint: disable=chained-comparison,fixme,broad-except,c-extension-no-member
 # pylint: disable=invalid-name
 from .counter import EynollahIdCounter
 import numpy as np
@@ -59,7 +60,8 @@ def xml_reading_order(page, order_of_texts):
             regionRef=region_counter.region_id(idx_textregion + 1)))
         region_counter.inc('region')
 
-def order_and_id_of_texts(found_polygons_text_region, found_polygons_text_region_h, indexes_sorted, index_of_types, kind_of_texts, ref_point):
+def order_and_id_of_texts(found_polygons_text_region, found_polygons_text_region_h,
+                          indexes_sorted, index_of_types, kind_of_texts, ref_point):
     id_of_texts = []
     order_of_texts = []
 

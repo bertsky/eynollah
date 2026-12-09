@@ -12,7 +12,8 @@ import click
 @click.option(
     "--rebuild",
     "-r",
-    help="build new model from code and then load existing weights (requires input in SavedModel directory format with config.json present)",
+    help="build new model from code and then load existing weights "
+    "(requires input in SavedModel directory format with config.json present)",
     is_flag=True
 )
 @click.option(

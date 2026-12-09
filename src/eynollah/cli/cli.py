@@ -34,14 +34,18 @@ class EynollahCliCtx:
 @click.option(
     "--model-overrides",
     "-mv",
-    help="override default versions of model categories, syntax is 'CATEGORY VARIANT PATH', e.g 'region light /path/to/model'. See eynollah list-models for the full list",
+    help="override default versions of model categories, syntax is 'CATEGORY VARIANT PATH', "
+    "e.g 'region light /path/to/model'. See eynollah list-models for the full list",
     type=(str, str, str),
     multiple=True,
 )
 @click.option(
     "--device",
     "-D",
-    help="placement of computations in predictors for each model type; if none (by default), will try to use first available GPU or fall back to CPU; set string to force using a device (e.g. 'GPU0', 'GPU1' or 'CPU'). Can also be a comma-separated list of model category to device mappings (e.g. 'col_classifier:CPU,page:GPU0,*:GPU1')",
+    help="placement of computations in predictors for each model type; if omitted (by default), "
+    "will try to use first available GPU or fall back to CPU; set string to force using a device "
+    "(e.g. 'GPU0', 'GPU1' or 'CPU'). Can also be a comma-separated list of model category "
+    "to device mappings (e.g. 'col_classifier:CPU,page:GPU0,*:GPU1')",
 )
 @click.option(
     "--log_level",

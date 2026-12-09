@@ -68,13 +68,15 @@ import click
     "--allow-enhancement",
     "-ae",
     is_flag=True,
-    help="check whether input image need resizing and enhancement. If so, output of resized and enhanced image and corresponding layout data will be written in out directory",
+    help="check whether input image need resizing and enhancement. If so, output of "
+    "resized and enhanced image and corresponding layout data will be written in out directory",
 )
 @click.option(
     "--curved-line",
     "-cl",
     is_flag=True,
-    help="try to return most precise textline contours by deskewing and detecting textlines for all text regions individually. Requires much more computation.",
+    help="try to return most precise textline contours by deskewing and detecting textlines "
+    "for all text regions individually. Requires much more computation.",
 )
 @click.option(
     "--full-layout",
@@ -104,7 +106,9 @@ import click
     "--input_binary",
     "-ib",
     is_flag=True,
-    help="In general, eynollah uses RGB as input, but if the input document is very dark, very bright or for any other reason you can turn on internal binarization here. When set, eynollah will binarize the RGB input document first.",
+    help="In general, eynollah uses RGB as input, but if the input document is "
+    "very dark, very bright or for any other reason you can turn on internal binarization here. \n"
+    "When set, eynollah will binarize the RGB input document first.",
 )
 @click.option(
     "--allow_scaling",
@@ -175,21 +179,24 @@ import click
     "--skip_layout_and_reading_order",
     "-slro",
     is_flag=True,
-    help="ignore layout detection and reading order, i.e. textline detection will be done within entire printspace, and textline contours will be written into a single overall text region.",
+    help="ignore layout detection and reading order, i.e. textline detection will be done "
+    "within entire printspace, and textline contours will be written into a single overall text region.",
 )
 @click.option(
     "--num-jobs",
     "-j",
     default=0,
     type=click.IntRange(min=0),
-    help="number of parallel images to process (for --dir_in mode; also helps better utilise GPU if available); 0 means based on autodetected number of processor cores",
+    help="number of parallel images to process (for --dir_in mode; also helps better utilise GPU if available); "
+    "0 means based on autodetected number of processor cores",
 )
 @click.option(
     "--halt-fail",
     "-H",
     default=0,
     type=click.FloatRange(min=0),
-    help="abort when number of failed images exceeds this value (if >=1) or ratio of failed over total images exceeds this value (if <1); 0 means ignore failures",
+    help="abort when number of failed images exceeds this value (if >=1) or ratio of "
+    "failed over total images exceeds this value (if <1); 0 means ignore failures",
 )
 @click.pass_context
 def layout_cli(
@@ -234,9 +241,12 @@ def layout_cli(
     assert enable_plotting or not save_all, "Plotting with -sa also requires -ep"
     assert enable_plotting or not save_page, "Plotting with -sp also requires -ep"
     assert enable_plotting or not save_images, "Plotting with -si also requires -ep"
-    assert not enable_plotting or save_layout or save_deskewed or save_all or save_page or save_images or allow_enhancement, \
+    assert (not enable_plotting
+            or save_layout or save_deskewed or save_all or save_page or save_images
+            or allow_enhancement), \
         "Plotting with -ep also requires -sl, -sd, -sa, -sp, -si or -ae"
-    assert bool(image) != bool(dir_in), "Either -i (single input) or -di (directory) must be provided, but not both."
+    assert bool(image) != bool(dir_in), \
+        "Either -i (single input) or -di (directory) must be provided, but not both."
     eynollah = Eynollah(
         model_zoo=ctx.obj.model_zoo,
         device=ctx.obj.device,

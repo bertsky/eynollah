@@ -44,7 +44,8 @@ def main():
 @click.option(
     "--dir_images",
     "-di",
-    help="input directory of GT image files (only needed for '--printspace' or scaling configured via 'columns_width'; filename stems should match those in --dir_xml)",
+    help="input directory of GT image files (only needed for '--printspace' "
+    "or scaling configured via 'columns_width'; filename stems should match those in --dir_xml)",
     type=click.Path(exists=True, file_okay=False),
 )
 @click.option(
@@ -60,35 +61,36 @@ def main():
     type=click.Path(file_okay=False),
     required=True,
 )
-
 @click.option(
     "--config",
     "-cfg",
     help="config file of preferred layout or use case.",
     type=click.Path(exists=True, dir_okay=False),
 )
-
 @click.option(
     "--type_output",
     "-to",
     type=click.Choice(["2d", "3d"]),
     default="2d",
-    help="generate labels as [H, W] array pseudo index-color images for training ('2d') or [H, W, C] array RGB color images for plotting ('3d')",
+    help="generate labels as [H, W] array pseudo index-color images for training ('2d') "
+    "or [H, W, C] array RGB color images for plotting ('3d')",
 )
 @click.option(
     "--printspace",
     "-ps",
     is_flag=True,
-    help="crop pages from annotated PrintSpace or Border to generate labels and images (will also require -di for so original images so output images are cropped along with labels)",
+    help="crop pages from annotated PrintSpace or Border to generate labels and images "
+    "(will also require -di for so original images so output images are cropped along with labels)",
 )
 @click.option(
     "--missing-printspace",
     "-mps",
     type=click.Choice(["full", "skip", "project"]),
     default="full",
-    help="if -ps is set, what to do in case a PAGE-XML has no PrintSpace or Border annotation: keep entire page ('full'), ignore file ('skip') or crop artificially from outer hull of all segments ('project')",
+    help="if -ps is set, what to do in case a PAGE-XML has no PrintSpace or Border annotation: "
+    "keep entire page ('full'), ignore file ('skip') or crop artificially from outer hull "
+    "of all segments ('project')",
 )
-
 def pagexml2label(dir_xml, dir_out, type_output, config, printspace, missing_printspace, dir_images, dir_out_images):
     """
     extract PAGE-XML GT data suitable for model training for segmentation tasks
@@ -127,7 +129,6 @@ def pagexml2label(dir_xml, dir_out, type_output, config, printspace, missing_pri
     help="directory where degraded images will be written.",
     type=click.Path(file_okay=False),
 )
-
 @click.option(
     "--dir_out_labels",
     "-dols",
@@ -171,21 +172,18 @@ def image_enhancement(dir_imgs, dir_out_images, dir_out_labels, scales):
     help="directory of GT page-xml files",
     type=click.Path(exists=True, file_okay=False),
 )
-
 @click.option(
     "--dir_out_modal_image",
     "-domi",
     help="directory where ground truth images would be written",
     type=click.Path(file_okay=False),
 )
-
 @click.option(
     "--dir_out_classes",
     "-docl",
     help="directory where ground truth classes would be written",
     type=click.Path(file_okay=False),
 )
-
 @click.option(
     "--input_height",
     "-ih",
@@ -352,7 +350,6 @@ def machine_based_reading_order(
     help="directory where plots will be written",
     type=click.Path(file_okay=False),
 )
-
 def visualize_reading_order(xml_file, dir_xml, dir_out, dir_imgs):
     assert xml_file or dir_xml, "A single xml file -xml or a dir of xml files -dx is required not both of them"
 
@@ -563,15 +560,12 @@ def visualize_layout_segmentation(xml_file, dir_xml, dir_out, dir_imgs):
     help="directory of GT page-xml files",
     type=click.Path(exists=True, file_okay=False),
 )
-
 @click.option(
     "--dir_out",
     "-o",
     help="directory where plots will be written",
     type=click.Path(file_okay=False),
 )
-
-
 def visualize_ocr_text(xml_file, dir_xml, dir_out):
     assert xml_file or dir_xml, "A single xml file -xml or a dir of xml files -dx is required not both of them"
     if dir_xml:

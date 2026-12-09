@@ -2,7 +2,8 @@
 document layout analysis (segmentation) with output in PAGE-XML
 """
 # pylint: disable=no-member,invalid-name,line-too-long,missing-function-docstring,missing-class-docstring,too-many-branches
-# pylint: disable=too-many-locals,wrong-import-position,too-many-lines,too-many-statements,chained-comparison,fixme,broad-except,c-extension-no-member
+# pylint: disable=too-many-locals,wrong-import-position,too-many-lines,too-many-statements,
+# pylint: disable=chained-comparison,fixme,broad-except,c-extension-no-member
 # pylint: disable=too-many-public-methods,too-many-arguments,too-many-instance-attributes,too-many-public-methods,
 # pylint: disable=consider-using-enumerate
 # FIXME: fix all of those...

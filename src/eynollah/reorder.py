@@ -248,7 +248,7 @@ class Reorder(Eynollah):
          region_labels) = self.read_xml(xml_filename)
 
         if page_box is not None:
-             # crop array and contours (from Border or PrintSpace)
+            # crop array and contours (from Border or PrintSpace)
             region_labels = region_labels[box2slice(page_box)]
             clip = partial(clip_contour_inside_box, page_box)
             for conts in (para_cont,

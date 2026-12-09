@@ -46,7 +46,8 @@ class EynollahModelZoo:
         self.model_basedir = Path(basedir).resolve()
         self.logger = logging.getLogger('eynollah.model_zoo')
         if not self.model_basedir.exists():
-            self.logger.warning(f"Model basedir does not exist: {basedir}. Set eynollah --model-basedir to the correct directory.")
+            self.logger.warning(f"Model basedir does not exist: {basedir}. "
+                                "Set eynollah --model-basedir to the correct directory.")
         self.specs = deepcopy(DEFAULT_MODEL_SPECS)
         self._overrides = []
         if model_overrides:

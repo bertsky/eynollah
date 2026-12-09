@@ -46,9 +46,10 @@ def binarize_cli(
     Binarize images with a deep learning model:
     """
     from ..binarize import Binarizer
-    assert bool(input_image) != bool(dir_in), "Either -i (single input) or -di (directory) must be provided, but not both."
+    assert bool(input_image) != bool(dir_in), \
+        "Either -i (single input) or -di (directory) must be provided, but not both."
     binarizer = Binarizer(model_zoo=ctx.obj.model_zoo,
-                             device=ctx.obj.device)
+                          device=ctx.obj.device)
     binarizer.run(
         image_filename=input_image,
         use_patches=patches,

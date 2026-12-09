@@ -505,7 +505,16 @@ def IoU(Yi, y_predi):
     #print("Mean IoU: {:4.3f}".format(mIoU))
     return mIoU
 
-def generate_arrays_from_folder_reading_order(classes_file_dir, modal_dir, n_batch, height, width, n_classes, theta, augmentation=False):
+def generate_arrays_from_folder_reading_order(
+        classes_file_dir,
+        modal_dir,
+        n_batch,
+        height,
+        width,
+        n_classes,
+        theta,
+        augmentation=False,
+):
     all_labels_files = os.listdir(classes_file_dir)
     ret_x = np.zeros((n_batch, height, width, 3))#.astype(np.int16)
     ret_y = np.zeros((n_batch, n_classes)).astype(np.int16)
