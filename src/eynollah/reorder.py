@@ -82,8 +82,8 @@ class Reorder(Eynollah):
     ):
         tree1 = ET.parse(xml_file, parser=ET.XMLParser(encoding='utf-8'))
         root1 = tree1.getroot()
-        alltags=[elem.tag for elem in root1.iter()]
-        link=alltags[0].split('}')[0]+'}'
+        link = root1.tag.split('}')[0] + '}'
+        ns = {'pc': link[1: -1]}
 
         index_tot_regions = []
         tot_region_ref = []
@@ -94,18 +94,18 @@ class Reorder(Eynollah):
         skew = -float(page.get('orientation', 0))
         img_filename = page.get('imageFilename', '')
 
-        for jj in root1.iter(link+'RegionRefIndexed'):
+        for jj in root1.iter((link+'RegionRefIndexed',
+                              link + 'OrderedGroupIndexed',
+                              link + 'UnorderedGroupIndexed')):
+            # recursive groups may or may not themselves reference regions
             index_tot_regions.append(jj.attrib['index'])
             tot_region_ref.append(jj.attrib['regionRef'])
             
         bb_coord_printspace = None
-        if (link+'PrintSpace' in alltags or
-            link+'Border' in alltags):
-            tag_printspace = next(x for x in alltags
-                                  if x.endswith(('Border', 'PrintSpace')))
-            nn = page.find(tag_printspace)
-            coords = nn.find(link + 'Coords')
-            if points := coords.attrib.get('points'):
+        if ((ps := root1.find('pc:Page/pc:Border', namespaces=ns)) is not None or
+            (ps := root1.find('pc:Page/pc:PrintSpace', namespaces=ns)) is not None):
+            coords = ps.find(link + 'Coords')
+            if points := coords.attrib.get('points', None):
                 xywh = xywh_from_points(points)
                 bb_coord_printspace = [xywh['x'],
                                        xywh['y'],
@@ -361,11 +361,8 @@ class Reorder(Eynollah):
 
         all_text_ids = all_text_ids[order_text]
 
-        alltags=[elem.tag for elem in root_xml.iter()]
-
-        link=alltags[0].split('}')[0]+'}'
+        link = root_xml.tag.split('}')[0] + '}'
         ET.register_namespace("", link[1:-1])
-
         page = root_xml.find(link+'Page')
         ro_old = page.find(link+'ReadingOrder')
         if ro_old is not None:
