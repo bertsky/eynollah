@@ -192,12 +192,14 @@ class TensorBoardPlotter(TensorBoard):
         # skip most samples, because TF's EncodePNG is so costly,
         # and now ends up in the middle of our pipeline, thus causing stalls
         # (cannot use max_outputs, as batch size may be too small)
-        if not tf.cast(step % freq, tf.bool):
+        def write_images():
             with writer.as_default():
                 # used to be family kwarg for tf.summary.image name prefix
                 family = "epoch_%03d/" % (1 + epoch)
                 name = family + mode
-                tf.summary.image(name, images, step=step, max_outputs=len(images))
+                tf.summary.image(name, images, step=step, max_outputs=tf.shape(images)[0])
+        tf.cond(tf.equal(step % freq, 0),
+                write_images, lambda: None)
     def on_train_batch_end(self, batch, logs=None):
         if logs is not None:
             logs = dict(logs)
