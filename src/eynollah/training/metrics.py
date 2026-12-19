@@ -491,7 +491,6 @@ def connected_components_loss(artificial=0):
         c_true = tf.cast(connected_components(l_true), tf.int64)
         c_pred = tf.cast(connected_components(l_pred), tf.int64)
         # [B, H, W]
-        n_batch = y_true.shape[0]
         C_true = tf.math.reduce_max(c_true, (1, 2)) + 1
         C_pred = tf.math.reduce_max(c_pred, (1, 2)) + 1
         MODULUS = tf.constant(2**22, tf.int64)
@@ -502,33 +501,25 @@ def connected_components_loss(artificial=0):
         c_comb = MODULUS * c_pred + c_true
         tf.debugging.assert_greater_equal(c_comb, tf.constant(0, tf.int64),
                                           message="overflow pairing components")
-        # [B, H, W]
-        # tf.unique does not support batch dim, so...
-        results = []
-        for c_comb1, C_true1, C_pred1 in zip(
-                tf.unstack(c_comb, num=n_batch),
-                tf.unstack(C_true, num=n_batch),
-                tf.unstack(C_pred, num=n_batch),
-        ):
+        # tf.unique_with_counts / tf.raw_ops.UniqueWithCountsV2
+        # does not support batch dim, so iterate...
+        def congruence(batch):
+            c_comb1, C_true1, C_pred1 = batch
+            # [H, W], [1], [1]
             prod, _, count = tf.unique_with_counts(tf.reshape(c_comb1, (-1,)))
             # [L]
-            #corr = tf.zeros([C_pred1, C_true1], tf.int32)
-            #corr[prod // 2**24, prod % 2**24] = count
-            corr = tf.scatter_nd(tf.stack([prod // MODULUS, prod % MODULUS], axis=1),
+            # equivalent Numpy:
+            #     corr = np.zeros((C_pred1, C_true1), dtype=int)
+            corr = tf.scatter_nd(tf.stack([prod // MODULUS, prod % MODULUS], axis=1), # [L, 2]
                                  count, (C_pred1, C_true1))
             corr = tf.cast(corr, tf.float32)
             # [Cpred, Ctrue]
             sgv = tf.linalg.svd(corr, compute_uv=False)
-            results.append(tf.reduce_sum(sgv) / tf.reduce_sum(corr))
-        return 1.0 - tf.reduce_mean(tf.stack(results), 0)
-        # c_true = tf.reshape(c_true, (n_batch, -1))
-        # c_pred = tf.reshape(c_pred, (n_batch, -1))
-        # # [B, H*W]
-        # n_true = tf.math.reduce_max(c_true, axis=1)
-        # n_pred = tf.math.reduce_max(c_pred, axis=1)
-        # # [B]
-        # diff = tf.cast(n_true - n_pred, tf.float32)
-        # return tf.reduce_mean(tf.math.abs(diff) + alpha * diff, axis=-1)
+            return tf.reduce_sum(sgv) / tf.reduce_sum(corr)
+        results = tf.map_fn(congruence, (c_comb, C_true, C_pred),
+                            parallel_iterations=1,
+                            fn_output_signature=tf.TensorSpec(None, tf.float32))
+        return 1.0 - tf.reduce_mean(results, 0)
 
     metric.__name__ = 'nCC'
     metric._direction = 'down'
