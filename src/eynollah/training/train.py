@@ -606,8 +606,9 @@ def run(_config,
         _log.info("training on %d batches in %d epochs", train_steps, n_epochs)
         _log.info("validating on %d batches", valdn_steps)
 
-        callbacks = [TensorBoardPlotter((max(1, train_steps * n_batch // 1000),
-                                         max(1, valdn_steps * n_batch // 100)),
+        # plot via subsampling (but not too many)
+        callbacks = [TensorBoardPlotter((max(1, min(300, train_steps * n_batch // 1000)),
+                                         max(1, min(100, valdn_steps * n_batch // 100))),
                                         os.path.join(dir_output, 'logs'),
                                         profile_batch=(10, 20)),
                      SaveWeightsAfterSteps(0, dir_output, _config),
