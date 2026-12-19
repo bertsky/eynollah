@@ -13,7 +13,7 @@ import requests
 os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
 os.environ['TF_USE_LEGACY_KERAS'] = '1' # avoid Keras 3 after TF 2.15
 import tensorflow as tf
-from tensorflow.keras.optimizers import SGD, Adam
+from tensorflow.keras.optimizers import SGD, Adam, Optimizer
 from tensorflow.keras.metrics import MeanIoU, F1Score
 from tensorflow.keras.models import load_model
 from tensorflow.keras.callbacks import ModelCheckpoint, TensorBoard, EarlyStopping
@@ -51,6 +51,64 @@ from .utils import (
 from .weights_ensembling import run_ensembling
 from ..patch_encoder import Patches, PatchEncoder, PatchEmbed
 
+
+class GradientAccumulationWrapper(Optimizer):
+    def __init__(self, optimizer, accum_steps, **kwargs):
+        super().__init__(name=f"{optimizer.name}_accum", **kwargs)
+        self._optimizer = optimizer
+        self._accum_steps = accum_steps
+        self._step_count = tf.Variable(0, dtype=tf.int32, trainable=False)
+        self._accumulated = None
+
+    def build(self, var_list):
+        self._optimizer.build(var_list)
+
+    def apply_gradients(self, grads_and_vars, name=None,
+                        skip_gradients_aggregation=False, **kwargs):
+        grads, vars_ = zip(*grads_and_vars)
+        # Lazily build accumulators matching the ACTUAL variables received here
+        if self._accumulated is None or len(self._accumulated) != len(vars_):
+            self._optimizer.build(list(vars_))
+            self._accumulated = [
+                tf.Variable(tf.zeros_like(v), trainable=False,
+                            name=f"accum_{i}")
+                for i, v in enumerate(vars_)
+            ]
+        self._step_count.assign_add(1)
+
+        # Accumulate
+        for i in range(len(vars_)):
+            if grads[i] is not None:
+                self._accumulated[i].assign_add(grads[i])
+
+        # Apply every N steps
+        def apply_and_reset():
+            scaled = [g / self._accum_steps for g in self._accumulated]
+            self._optimizer.apply_gradients(
+                zip(scaled, vars_), name=name,
+                skip_gradients_aggregation=skip_gradients_aggregation,
+                **kwargs)
+            for i in range(len(vars_)):
+                self._accumulated[i].assign(tf.zeros_like(self._accumulated[i]))
+
+        tf.cond(tf.equal(self._step_count % self._accum_steps, 0),
+                apply_and_reset,
+                lambda: None)
+
+    # Delegate everything else
+    def get_config(self):
+        return {'optimizer': self._optimizer.get_config(),
+                'accum_steps': self._accum_steps}
+
+    @property
+    def lr(self): return self._optimizer.learning_rate
+    @lr.setter
+    def lr(self, v): self._optimizer.learning_rate = v
+
+    def get_weights(self): return self._optimizer.get_weights()
+    def set_weights(self, w): self._optimizer.set_weights(w)
+    @property
+    def weights(self): return self._optimizer.weights
 
 class SaveWeightsAfterSteps(ModelCheckpoint):
     def __init__(self, save_interval, save_path, _config, **kwargs):
@@ -295,6 +353,7 @@ def config_params():
     n_classes = None  # Number of classes. In the case of binary classification this should be 2.
     n_epochs = 1  # Number of epochs to train.
     n_batch = 1  # Number of images per batch at each iteration. (Try as large as fits on VRAM.)
+    gradient_accumulation = 1 # Number of batches to accumulate gradients over (to stabilize against gradient noise).
     if task == 'cnn-rnn-ocr':
         max_len = None # Maximum sequence length (characters per line) for OCR output.
         characters_txt_file = None # Path of JSON file defining character set needed of OCR model.
@@ -546,9 +605,13 @@ def run(_config,
             metrics.append(ConfusionMatrix(n_classes))
         else: # task == "enhancement"
             loss = 'mean_squared_error'
+        optimizer = Adam(learning_rate=learning_rate)
+        if 'gradient_accumulation' in _config:
+            optimizer = GradientAccumulationWrapper(
+                optimizer, _config['gradient_accumulation'])
         model.compile(loss=loss,
                       #jit_compile=True,
-                      optimizer=Adam(learning_rate=learning_rate),
+                      optimizer=optimizer,
                       metrics=metrics)
 
         if not data_is_provided:
@@ -689,6 +752,9 @@ def run(_config,
         #lr_schedule = 1e-4
         #tf.keras.optimizers.schedules.CosineDecay(initial_learning_rate, decay_steps, alpha)
         opt = Adam(learning_rate=learning_rate)
+        if 'gradient_accumulation' in _config:
+            opt = GradientAccumulationWrapper(
+                opt, _config['gradient_accumulation'])
         model.compile(optimizer=opt) # rs: loss seems to be (ctc_batch_cost) in last layer
 
         #print(model.summary())
@@ -790,6 +856,7 @@ def run(_config,
             output_dir=dir_output,
             logging_steps=2,
             save_steps=save_interval,
+            gradient_accumulation_steps=_config.get('gradient_accumulation', 1) or 1,
         )
         
         # instantiate trainer
@@ -847,8 +914,12 @@ def run(_config,
             weights = None
             loss = get_metric('categorical_crossentropy')
 
+        optimizer = Adam(learning_rate=learning_rate)
+        if 'gradient_accumulation' in _config:
+            optimizer = GradientAccumulationWrapper(
+                optimizer, _config['gradient_accumulation'])
         model.compile(loss=loss,
-                      optimizer=Adam(learning_rate=learning_rate),
+                      optimizer=optimizer,
                       metrics=['accuracy', F1Score(average='macro', name='f1')])
 
         history = model.fit(trainXY.prefetch(tf.data.AUTOTUNE),
@@ -881,9 +952,13 @@ def run(_config,
                 _log.info("reloaded weights from %s", dir_of_start_model)
 
         #f1score_tot = [0]
+        #optimizer = SGD(learning_rate=0.01, momentum=0.9)
+        optimizer = Adam(learning_rate=0.0001), # rs: why not learning_rate?
+        if 'gradient_accumulation' in _config:
+            optimizer = GradientAccumulationWrapper(
+                optimizer, _config['gradient_accumulation'])
         model.compile(loss="binary_crossentropy",
-                      #optimizer=SGD(learning_rate=0.01, momentum=0.9),
-                      optimizer=Adam(learning_rate=0.0001), # rs: why not learning_rate?
+                      optimizer=optimizer,
                       metrics=['accuracy'])
 
         dir_flow_train_imgs = os.path.join(dir_train, 'images')
