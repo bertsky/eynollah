@@ -20,6 +20,99 @@ from ..utils.utils_ocr import preprocess_and_resize_image_for_ocrcnn_model
 ImageFile.LOAD_TRUNCATED_IMAGES = True
 
 
+def connected_components_puretf(seg: tf.Tensor) -> tf.Tensor:
+    """
+    4-connected component labeling via iterative min-propagation.
+    seg: (H, W) or (N, H, W); nonzero = foreground class.
+
+    Returns: same shape; 0 = background, positive int = component id.
+    """
+    seg = tf.cast(seg, tf.int32)
+    is_2d = tf.equal(tf.rank(seg), 2)
+    if is_2d:
+        seg = seg[tf.newaxis, :, :]
+    mask = tf.cast(seg, tf.bool)
+    shape = tf.shape(mask)
+
+    # initialize: each foreground pixel gets its own unique id (raster order)
+    MAX = 2**31-1
+    B = shape[0]
+    H = shape[1]
+    W = shape[2]
+    ids = tf.reshape(tf.range(H * W, dtype=tf.int32) + 1,
+                     [1, H, W])
+    # tile to batch
+    ids = tf.tile(ids, [B, 1, 1])
+    ids = tf.where(mask, ids, tf.zeros_like(ids))
+
+    # pad both classes and ids
+    ids_padded = tf.pad(ids, [[0, 0], [1, 1], [1, 1]], mode="CONSTANT", constant_values=MAX)
+    seg_padded = tf.pad(seg, [[0, 0], [1, 1], [1, 1]], mode="CONSTANT", constant_values=-1)
+
+    # build 4-neighbour slice specs
+    # entries: (ids_slice, seg_slice) → [B, H, W]
+    neighbours = [
+        (ids_padded[:, :H, 1:-1], seg_padded[:, :H, 1:-1]),  # up (rows 0..H-1   → H rows)
+        (ids_padded[:, 2:, 1:-1], seg_padded[:, 2:,  1:-1]), # down (rows 2..H+1   → H rows)
+        (ids_padded[:, 1:-1, :W], seg_padded[:, 1:-1, :W]),  # left (cols 0..W-1   → W cols)
+        (ids_padded[:, 1:-1, 2:], seg_padded[:, 1:-1, 2:]),  # right (cols 2..W+1   → W cols)
+    ]
+    # iterative min-propagation (cross-shaped 3x3 kernel)
+    for _ in range(H + W):
+        candidates = []
+        for ids_neigh, seg_neigh in neighbours:
+            # only accept neighbour's id if it shares the same class
+            same = tf.logical_and(tf.equal(seg_neigh, seg), seg > 0)
+            candidates.append(tf.where(same, ids_neigh, MAX))
+        neighbor_min = tf.reduce_min(candidates, axis=0)
+        ids = tf.where(mask, tf.minimum(ids, neighbor_min), tf.zeros_like(ids))
+
+    # ensure component ids are compact
+    results = []
+    for i in range(B):
+        flat = tf.reshape(ids[i], [-1])
+        unique_ids, _ = tf.unique(flat)
+        unique_ids = tf.boolean_mask(unique_ids, unique_ids > 0)
+        unique_ids = tf.sort(unique_ids)
+        compact_flat = tf.where(
+            flat > 0,
+            tf.searchsorted(unique_ids, flat) + 1,
+            tf.zeros_like(flat)
+        )
+        results.append(tf.reshape(compact_flat, [H, W]))
+
+    if is_2d:
+        return results[0]
+    return tf.stack(results)
+
+@tf.numpy_function(Tout=tf.int32, name='connected_components_cv2')
+def connected_components_cv2tf(seg: np.ndarray) -> np.ndarray:
+    if (is_2d := seg.ndim == 2):
+        seg = seg[np.newaxis]
+    B, H, W = seg.shape
+    # find boundaries to ensure fg classes are never adjacent
+    pad = np.pad(seg, [[0, 0], [1, 1], [1, 1]], constant_values=-1)
+    neighbours = [
+        pad[:, :H, 1:-1],   # up
+        pad[:, 2:,  1:-1],  # down
+        pad[:, 1:-1, :W],   # left
+        pad[:, 1:-1, 2:],   # right
+    ]
+    bound = np.any([np.logical_and(np.greater(neigh, seg),
+                                   neigh > 0)
+                    for neigh in neighbours], axis=0)
+    bound = np.logical_and(bound, seg > 0)
+    # force-separate adjacent classes
+    seg[bound] = 0
+    # relabel
+    batch = np.empty(seg.shape, dtype=np.int32)
+    for i in range(seg.shape[0]):
+        _, labels = cv2.connectedComponents(seg[i].astype(np.uint8), connectivity=4)
+        batch[i] = labels
+    if is_2d:
+        return batch[0]
+    return batch
+
 def vectorize_label(label, char_to_num, padding_token, max_len):
     label = char_to_num(tf.strings.unicode_split(label, input_encoding="UTF-8"))
     length = tf.shape(label)[0]

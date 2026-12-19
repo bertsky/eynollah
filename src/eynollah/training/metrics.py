@@ -8,7 +8,9 @@ from tensorflow.keras.initializers import Zeros
 try:
     from tensorflow_addons.image import connected_components
 except ModuleNotFoundError:
-    pass # n/a beyond TF 2.15 (and only needed for training) ...
+    # n/a beyond TF 2.15 (and only needed for training) ...
+    #from .utils import connected_components_puretf as connected_components # slow
+    from .utils import connected_components_cv2tf as connected_components
 import numpy as np
 
 
