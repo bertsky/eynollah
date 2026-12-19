@@ -282,6 +282,7 @@ def config_params():
     if task in ["segmentation", "binarization", "enhancement"]:
         backbone_type = "nontransformer" # Type of image feature map network backbone. Either a vision transformer alongside a CNN we call "transformer", or only a CNN which we call "nontransformer"
         if backbone_type == "transformer":
+            transformer_patch_encoding = 'extract+project+addpos' # How to encode patches.
             transformer_patchsize_x = None  # Patch size of vision transformer patches in x direction.
             transformer_patchsize_y = None # Patch size of vision transformer patches in y direction.
             transformer_num_patches_xy = None  # Number of patches for vision transformer in x and y direction respectively.
@@ -429,6 +430,7 @@ def run(_config,
         transformer_cnn_first=None,
         transformer_patchsize_x=None,
         transformer_patchsize_y=None,
+        transformer_patch_encoding=None,
         transformer_num_patches_xy=None,
         ## if task=classification
         f1_threshold_classification=None,

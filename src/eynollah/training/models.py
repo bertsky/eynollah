@@ -33,7 +33,8 @@ from tensorflow.keras.models import Model
 from tensorflow.keras.regularizers import l2
 from tensorflow.keras.backend import ctc_batch_cost
 
-from ..patch_encoder import Patches, PatchEncoder
+
+from ..patch_encoder import Patches, PatchEncoder, PatchEmbed
 
 ##mlp_head_units = [512, 256]#[2048, 1024]
 ###projection_dim = 64
@@ -472,10 +473,18 @@ def transformer_block(img,
                       mlp_head_units,
                       n_layers,
                       num_heads,
-                      projection_dim):
-    patches = Patches(patchsize_x, patchsize_y)(img)
-    # Encode patches.
-    encoded_patches = PatchEncoder(num_patches, projection_dim)(patches)
+                      projection_dim,
+                      patch_encoding,
+):
+    if patch_encoding == 'extract+project+addpos':
+        patches = Patches(patchsize_x, patchsize_y)(img)
+        # Encode patches.
+        encoded_patches = PatchEncoder(num_patches, projection_dim)(patches)
+    elif patch_encoding == 'conv2d+addpos':
+        encoded_patches = PatchEmbed(num_patches, projection_dim,
+                                     patchsize_y, patchsize_x)(img)
+    else:
+        raise NotImplementedError()
 
     for _ in range(n_layers):
         # Layer normalization 1.
@@ -507,6 +516,7 @@ def vit_resnet50_unet(num_patches,
                       transformer_layers=8,
                       transformer_num_heads=4,
                       transformer_projection_dim=64,
+                      transformer_patch_encoding='extract+project',
                       input_height=224,
                       input_width=224,
                       task="segmentation",
@@ -537,6 +547,7 @@ def vit_resnet50_unet_transformer_before_cnn(num_patches,
                                              transformer_layers=8,
                                              transformer_num_heads=4,
                                              transformer_projection_dim=64,
+                                             transformer_patch_encoding='extract+project',
                                              input_height=224,
                                              input_width=224,
                                              task="segmentation",
