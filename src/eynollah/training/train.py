@@ -598,11 +598,11 @@ def run(_config,
             if task in ["segmentation", "binarization"]:
                 lab_gen = lab_gen.map(partial(_to_categorical, n_classes), num_parallel_calls=tf.data.AUTOTUNE)
             ds = tf.data.Dataset.zip(img_gen, lab_gen)
-            return ds.batch(n_batch, drop_remainder=True, num_parallel_calls=tf.data.AUTOTUNE)
+            return ds.batch(n_batch, num_parallel_calls=tf.data.AUTOTUNE)
         train_gen = get_dataset(dir_flow_train_imgs, dir_flow_train_labels, shuffle=np.random.randint(1e6))
         valdn_gen = get_dataset(dir_flow_eval_imgs, dir_flow_eval_labels)
-        train_steps = len(os.listdir(dir_flow_train_imgs)) // n_batch
-        valdn_steps = len(os.listdir(dir_flow_eval_imgs)) // n_batch
+        train_steps = int(np.ceil(len(os.listdir(dir_flow_train_imgs)) / n_batch))
+        valdn_steps = int(np.ceil(len(os.listdir(dir_flow_eval_imgs)) / n_batch))
         _log.info("training on %d batches in %d epochs", train_steps, n_epochs)
         _log.info("validating on %d batches", valdn_steps)
 
