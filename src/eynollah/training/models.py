@@ -62,7 +62,7 @@ class CTCLayer(Layer):
         return y_pred
 
 class CTCDecoder(Layer):
-    def call(self, inputs):
+    def call(self, inputs, training=None):
         n_samples = tf.shape(inputs)[0]
         n_steps = inputs.shape[1]
         n_classes = inputs.shape[2]
@@ -113,7 +113,8 @@ class Deskewer(Layer):
     #                                             dtype=tf.uint8),
     #                               tf.TensorSpec([1, None],
     #                                             dtype=tf.float32)])
-    def call(self, image, angles, sigma):
+    def call(self, inputs, training=None):
+        image, angles, sigma = inputs
         image_shape = tf.shape(image) # (1, H, W)
         angle_shape = tf.shape(angles) # (1, N)
         tf.debugging.assert_equal(
