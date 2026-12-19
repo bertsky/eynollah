@@ -21,6 +21,7 @@ from tensorflow.keras.layers import StringLookup
 from tensorflow.keras.utils import image_dataset_from_directory
 from tensorflow.keras.backend import one_hot
 from sacred import Experiment
+from sacred.stflow import LogFileWriter
 
 import numpy as np
 import cv2
@@ -390,6 +391,7 @@ def config_params():
     data_is_provided = False  # Whether the preprocessed input data (subdirs "images" and "labels" in both subdirs "train" and "eval" of "dir_output") has already been generated (in epoch 1 of a previous run).
 
 @ex.main
+@LogFileWriter(ex)
 def run(_config,
         _log,
         task,

@@ -731,6 +731,7 @@ def cnn_rnn_ocr_model4inference(model, model_path, bare=False):
 def get_model(config, logger):
     from sacred.config import create_captured_function
 
+    config = dict(config) # make mutable again
     task = config['task']
     if task in ["segmentation", "enhancement", "binarization"]:
         if config['backbone_type'] == 'nontransformer':
