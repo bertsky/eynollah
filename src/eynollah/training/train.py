@@ -614,8 +614,8 @@ def run(_config,
         ]
         if save_interval:
             callbacks.append(SaveWeightsAfterSteps(save_interval, dir_output, _config))
-        train_gen = train_gen.shuffle(train_steps // 1000, reshuffle_each_iteration=True)
-        valdn_gen = valdn_gen.shuffle(valdn_steps // 10, reshuffle_each_iteration=False)
+        train_gen = train_gen.shuffle(7, reshuffle_each_iteration=True)
+        valdn_gen = valdn_gen.shuffle(2, reshuffle_each_iteration=False)
         # from matplotlib import pyplot as plt
         # from tensorflow_addons.image import connected_components
         # def plot(x, ytrue):
