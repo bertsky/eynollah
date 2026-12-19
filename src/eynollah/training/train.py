@@ -583,7 +583,7 @@ def run(_config,
 
         assert model is not None
         #if you want to see the model structure just uncomment model summary.
-        #model.summary()
+        model.summary(print_fn=_log.info, expand_nested=True)
 
         metrics = ['categorical_accuracy']
         if task in ["segmentation", "binarization"]:

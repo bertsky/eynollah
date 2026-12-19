@@ -84,8 +84,12 @@ def convert_cli(rebuild, format_, in_, out):
         model.load_weights(model_path).assert_existing_objects_matched().expect_partial()
     else:
         from .models import cnn_rnn_ocr_model4inference
+        from ..patch_encoder import Patches, PatchEncoder, PatchEmbed
 
-        model = load_model(model_path, compile=False)
+        model = load_model(model_path, compile=False,
+                           custom_objects=dict(Patches=Patches,
+                                               PatchEncoder=PatchEncoder,
+                                               PatchEmbed=PatchEmbed))
 
         if isinstance(model, KerasModel):
             # cnn-rnn-ocr task deviates between training and inference
@@ -112,5 +116,3 @@ def convert_cli(rebuild, format_, in_, out):
     # copy config.json if possible
     if config_path.exists() and format_ in ['tf', 'tf-serving']:
         copy2(config_path, Path(out) / config_path.name)
-
-        
