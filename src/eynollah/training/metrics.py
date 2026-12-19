@@ -158,8 +158,7 @@ def generalized_dice_loss(y_true, y_pred):
     return 1 - generalized_dice_coeff2(y_true, y_pred)
 
 
-# TODO: document where this is from
-def soft_dice_loss(y_true, y_pred, epsilon=EPS):
+def soft_dice_loss(y_true, y_pred, epsilon=1.0):
     """
     Soft dice loss calculation for arbitrary batch size, number of classes, and number of spatial dimensions.
     Assumes the `channels_last` format.
@@ -176,15 +175,22 @@ def soft_dice_loss(y_true, y_pred, epsilon=EPS):
         https://mediatum.ub.tum.de/doc/1395260/1395260.pdf (page 72)
 
         Adapted from https://github.com/Lasagne/Recipes/issues/99#issuecomment-347775022
+        Final version https://gist.github.com/jeremyjordan/9ea3032a32909f71dd2ab35fe3bacc08
+
+        rs: epsilon must not be <<1.0, because we are smoothing integers here
+        rs: converting inputs to normal precision right away
     """
+    # avoid overflow when using in mixed precision
+    y_true = tf.cast(y_true, tf.float32)
+    y_pred = tf.cast(y_pred, tf.float32)
 
     # skip the batch and class axis for calculating Dice score
     axes = tuple(range(1, len(y_pred.shape) - 1))
 
-    numerator = 2. * K.sum(y_pred * y_true, axes)
+    numerator = 2. * K.sum(y_pred * y_true, axis=axes)
 
-    denominator = K.sum(K.square(y_pred) + K.square(y_true), axes)
-    return 1.00 - K.mean(numerator / (denominator + epsilon))  # average over classes and batch
+    denominator = K.sum(K.square(y_pred) + K.square(y_true), axis=axes)
+    return 1.00 - K.mean((numerator + epsilon) / (denominator + epsilon))  # average over classes and batch
 
 
 # TODO: document where this is from
