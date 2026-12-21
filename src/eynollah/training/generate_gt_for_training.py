@@ -278,7 +278,7 @@ def machine_based_reading_order(
                 int(index_tot_regions[tot_region_ref.index(id_)])
                 for id_ in id_all_text]
         except ValueError as e:
-            print("incomplete ReadingOrder in", xml_file, "- skipping:", str(e))
+            tqdm.write(f"incomplete ReadingOrder in '{xml_file}' - skipping: {e}")
             continue
 
         co_all_text, texts_corr_order_index_int, keep_early = \
