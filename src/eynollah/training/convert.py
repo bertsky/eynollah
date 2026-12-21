@@ -116,3 +116,117 @@ def convert_cli(rebuild, format_, in_, out):
     # copy config.json if possible
     if config_path.exists() and format_ in ['tf', 'tf-serving']:
         copy2(config_path, Path(out) / config_path.name)
+
+def tempscale_onnx(path_in, path_out, temperature=1.0):
+    import onnx
+    model = onnx.load(path_in)
+    softmax = next(n for n in model.graph.node if n.op_type == "Softmax")
+    logits = softmax.input[0]
+    temp = onnx.helper.make_tensor(
+        "temperature", onnx.TensorProto.FLOAT, [1], [temperature])
+    model.graph.initializer.append(temp)
+    div = onnx.helper.make_node(
+        "Div",
+        inputs=[logits, "temperature"],
+        outputs=["scaled_logits"],
+        name="temperature_div")
+    softmax.input[0] = "scaled_logits"
+    idx = next(i for i, node in enumerate(model.graph.node) if node is softmax)
+    model.graph.node.insert(idx, div)
+    onnx.save(model, path_out)
+
+def tempscale_keras(path_in, path_out, temperature=1.0):
+    os.environ['TF_USE_LEGACY_KERAS'] = '1' # avoid Keras 3 after TF 2.15
+    from ocrd_utils import tf_disable_interactive_logs
+    tf_disable_interactive_logs()
+    import tensorflow as tf
+    from tensorflow.keras import layers, Model
+    from tensorflow.keras.models import load_model
+
+    def _is_softmax_act(act):
+        """Check if an activation attribute refers to softmax."""
+        if act is None:
+            return False
+        if isinstance(act, str):
+            return act in ('softmax', 'softmax_v2')  # 'softmax_v2' from TF 2.x serialization
+        # It's a function — compare by identity
+        return act is tf.nn.softmax or act is tf.keras.activations.softmax
+
+    def find_softmax_layer(model):
+        """
+        Returns (logits_layer, mode) where:
+          mode='separate' → logits_layer.output IS the logits (use sub-model trick)
+          mode='baked'    → logits_layer has softmax as its activation (needs rebuild)
+        """
+        for i, layer in enumerate(model.layers):
+            # Case 1: Dedicated Softmax layer
+            if isinstance(layer, layers.Softmax):
+                return model.layers[i - 1], 'separate'
+            # Case 2: Activation('softmax')
+            if isinstance(layer, layers.Activation) and _is_softmax_act(layer.activation):
+                return model.layers[i - 1], 'separate'
+            # Case 3: Any forward layer with softmax baked in (Dense, Conv2D, etc.)
+            if hasattr(layer, 'activation') and _is_softmax_act(layer.activation):
+                return layer, 'baked'
+        raise ValueError("No softmax layer found in model")
+
+    model = load_model(path_in, compile=False)
+    layer, mode = find_softmax_layer(model)
+    if mode == 'baked':
+        # softmax is inside the layer (e.g. Dense(10, activation='softmax'))
+        cfg = layer.get_config()
+        cfg['activation'] = None
+        # re-instantiate
+        linear = type(layer).from_config(cfg)
+        linear.build(layer.input_shape)
+        linear.set_weights(layer.get_weights())
+        # call the linear layer on the sub-model output
+        logits = linear(layer.input)
+    else:
+        logits = layer.output
+    # add new softmax
+    # as 2nd input paramter: layers.Divide()([logits, temp]) ...
+    scaling = layers.Rescaling(1. / temperature)
+    softmax = layers.Softmax()
+    model = Model(inputs=model.inputs, outputs=softmax(scaling(logits)))
+    kwargs = {}
+    if Path(path_in).is_dir():
+        kwargs['save_format'] = 'tf'
+    model.save(path_out, **kwargs)
+
+@click.command(context_settings=dict(
+    help_option_names=['-h', '--help'],
+    show_default=True))
+@click.option(
+    "--in",
+    "-i",
+    "in_",
+    help="path to input model (file in hdf5 / keras format, or directory in tf format)",
+    required=True,
+    type=click.Path(exists=True, dir_okay=True)
+)
+@click.option(
+    "--out",
+    "-o",
+    help="path to output model  (file in hdf5 / keras / onnx format, or directory in tf format)",
+    required=True,
+    type=click.Path(exists=False, dir_okay=True)
+)
+@click.option(
+    "--temp",
+    "-T",
+    help="temperature to use in the softmax (i.e. logits divisor)",
+    default=1.0,
+    type=click.FloatRange(min=0.0)
+)
+def tempscale_cli(in_, out, temp):
+    """
+    modify models by re-scaling the input to softmax
+
+    Load model from path, add rescaling and write model to path.
+    """
+    assert in_.endswith('.onnx') == out.endswith('.onnx')
+    if in_.endswith('.onnx'):
+        tempscale_onnx(in_, out, temperature=temp)
+    else:
+        tempscale_keras(in_, out, temperature=temp)
