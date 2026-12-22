@@ -3,17 +3,18 @@ os.environ['TF_USE_LEGACY_KERAS'] = '1' # avoid Keras 3 after TF 2.15
 import tensorflow as tf
 from tensorflow.keras import layers, models
 
+
 class PatchEncoder(layers.Layer):
 
     # 441=21*21 # 14*14 # 28*28
-    def __init__(self, num_patches=441, projection_dim=64, name='encode_patches'):
-        super().__init__(name=name)
+    def __init__(self, num_patches=441, projection_dim=64, name='encode_patches', **kwargs):
+        super().__init__(name=name, **kwargs)
         self.num_patches = num_patches
         self.projection_dim = projection_dim
         self.projection = layers.Dense(self.projection_dim)
         self.position_embedding = layers.Embedding(self.num_patches, self.projection_dim)
 
-    def call(self, patch):
+    def call(self, patch, training=None, mask=None):
         positions = tf.range(start=0, limit=self.num_patches, delta=1)
         return self.projection(patch) + self.position_embedding(positions)
 
@@ -23,12 +24,12 @@ class PatchEncoder(layers.Layer):
                     **super().get_config())
 
 class Patches(layers.Layer):
-    def __init__(self, patch_size_x=1, patch_size_y=1, name='extract_patches'):
-        super().__init__(name=name)
+    def __init__(self, patch_size_x=1, patch_size_y=1, name='extract_patches', **kwargs):
+        super().__init__(name=name, **kwargs)
         self.patch_size_x = patch_size_x
         self.patch_size_y = patch_size_y
 
-    def call(self, images):
+    def call(self, images, training=None, mask=None):
         #batch_size = tf.shape(images)[0]
         return tf.map_fn(self.call_single, images)
 
@@ -50,6 +51,42 @@ class Patches(layers.Layer):
     def get_config(self):
         return dict(patch_size_x=self.patch_size_x,
                     patch_size_y=self.patch_size_y,
+                    **super().get_config())
+
+class PatchEmbed(layers.Layer):
+    def __init__(self, num_patches=441, projection_dim=64,
+                 patch_size_y=1, patch_size_x=1,
+                 name='embed_patches', **kwargs):
+        super().__init__(name=name, **kwargs)
+        self.num_patches = num_patches
+        self.projection_dim = projection_dim
+        self.patch_size_y = patch_size_y
+        self.patch_size_x = patch_size_x
+        # Fused extraction + projection: one kernel, no intermediate
+        self.conv = layers.Conv2D(
+            filters=projection_dim,
+            kernel_size=(patch_size_y, patch_size_x),
+            strides=(patch_size_y, patch_size_x),
+            padding="valid",
+        )
+        self.position_embedding = self.add_weight(
+            shape=(1, num_patches, projection_dim),
+            initializer="zeros",
+            trainable=True,
+            name="position_embedding",
+        )
+
+    def call(self, images, training=None):
+        # images: (B, H, W, C)
+        x = self.conv(images) # (B, n_rows, n_cols, D)
+        x = tf.reshape(x, [tf.shape(x)[0], self.num_patches, self.projection_dim])
+        return x + self.position_embedding # broadcast-add, no lookup
+
+    def get_config(self):
+        return dict(num_patches=self.num_patches,
+                    projection_dim=self.projection_dim,
+                    patch_size_y=self.patch_size_y,
+                    patch_size_x=self.patch_size_x,
                     **super().get_config())
 
 class wrap_layout_model_resized(models.Model):

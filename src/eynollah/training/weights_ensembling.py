@@ -24,6 +24,7 @@ except:
 from ..patch_encoder import (
     PatchEncoder,
     Patches,
+    PatchEmbed,
 )
     
 def run_ensembling(ls_models, out, framework):
@@ -50,11 +51,14 @@ def run_ensembling(ls_models, out, framework):
         weights = []
 
         for model_dir in ls_models:
+            print(f"loading {model_dir}")
             model =  load_model(model_dir, compile=False,
                                 custom_objects=dict(PatchEncoder=PatchEncoder,
-                                                    Patches=Patches))
+                                                    Patches=Patches,
+                                                    PatchEmbed=PatchEmbed))
             weights.append(model.get_weights())
 
+        print(f"averaging {len(weights)} weights records")
         new_weights = list()
         for weights_list_tuple in zip(*weights):
             new_weights.append(
@@ -63,6 +67,7 @@ def run_ensembling(ls_models, out, framework):
 
         new_weights = [np.array(x) for x in new_weights]
 
+        print(f"saving {out}")
         model.set_weights(new_weights)
         model.save(out)
         if os.path.exists(cfgpath := os.path.join(ls_models[0], "config.json")):
@@ -78,14 +83,14 @@ def run_ensembling(ls_models, out, framework):
     help="input directory of checkpoint model to be used (repeatable option)",
     multiple=True,
     required=True,
-    type=click.Path(exists=True, file_okay=False),
+    type=click.Path(exists=True, file_okay=True),
 )
 @click.option(
     "--out",
     "-o",
     help="output directory where ensembled model will be written.",
     required=True,
-    type=click.Path(exists=False, file_okay=False),
+    type=click.Path(exists=False, file_okay=True),
 )
 @click.option(
     "--framework",

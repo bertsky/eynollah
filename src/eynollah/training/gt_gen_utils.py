@@ -351,7 +351,7 @@ def get_images_of_ground_truth(
         dir_out_images.mkdir(parents=True, exist_ok=True)
 
     parser = ET.XMLParser(encoding='utf-8')
-    for gt in tqdm(gt_list):
+    def get_image(gt):
         xml_file = os.path.join(dir_in, gt)
         tree1 = ET.parse(xml_file, parser=parser)
         root1 = tree1.getroot()
@@ -381,10 +381,10 @@ def get_images_of_ground_truth(
                 points = ps[0].find('pc:Coords', NS).get('points')
                 ps_bbox = bbox_from_points(points)
             elif missing_printspace == 'skip':
-                print(gt, "has no Border or PrintSpace - skipping file")
-                continue
+                tqdm.write(f"{gt} has no Border or PrintSpace - skipping file")
+                return
             elif missing_printspace == 'project' and len(coords):
-                print(gt, "has no Border or PrintSpace - projecting hull of segments")
+                tqdm.write(f"{gt} has no Border or PrintSpace - projecting hull of segments")
                 bboxes = list(map(bbox_from_points, coords))
                 left, top, right, bottom = zip(*bboxes)
                 left = max(0, min(left) - 5)
@@ -393,7 +393,7 @@ def get_images_of_ground_truth(
                 bottom = min(y_len, max(bottom) + 5)
                 ps_bbox = [left, top, right, bottom]
             else:
-                print(gt, "has no Border or PrintSpace - using full page")
+                tqdm.write(f"{gt} has no Border or PrintSpace - using full page")
                 ps_bbox = [0, 0, None, None]
 
         if config_file and config_params['use_case'] in (
@@ -458,11 +458,11 @@ def get_images_of_ground_truth(
             if dir_images:
                 org_image_name = ls_org_imgs[xml_file_stem]
                 if not org_image_name:
-                    print("image file for XML stem", xml_file_stem, "is missing")
-                    continue
+                    tqdm.write(f"image file for XML stem '{xml_file_stem}' is missing")
+                    return
                 if not os.path.isfile(dir_images / org_image_name):
-                    print("image file for XML stem", xml_file_stem, "is not readable")
-                    continue
+                    tqdm.write(f"image file for XML stem '{xml_file_stem}' is not readable")
+                    return
                 img_org = cv2.imread(dir_images / org_image_name)
                 
                 if printspace and config_params['use_case']!='printspace':
@@ -641,7 +641,7 @@ def get_images_of_ground_truth(
                         y_len, x_len)
                 for regtype in set(elements_with_artificial_class).difference(
                         rates):
-                    print("no artificial boundary erosion/dilation configured for region sub/type", regtype)
+                    tqdm.write(f"no artificial boundary erosion/dilation configured for region sub/type {regtype}")
 
             img = np.zeros((y_len, x_len, 3), dtype=np.uint8)
             for subtype in types_graphic:
@@ -697,11 +697,11 @@ def get_images_of_ground_truth(
             if dir_images:
                 org_image_name = ls_org_imgs[xml_file_stem]
                 if not org_image_name:
-                    print("image file for XML stem", xml_file_stem, "is missing")
-                    continue
+                    tqdm.write(f"image file for XML stem '{xml_file_stem}' is missing")
+                    return
                 if not os.path.isfile(dir_images / org_image_name):
-                    print("image file for XML stem", xml_file_stem, "is not readable")
-                    continue
+                    tqdm.write(f"image file for XML stem '{xml_file_stem}' is not readable")
+                    return
                 img_org = cv2.imread(dir_images / org_image_name)
 
                 if printspace:
@@ -713,6 +713,13 @@ def get_images_of_ground_truth(
 
                 cv2.imwrite(dir_out_images / org_image_name, img_org)
 
+    with tqdm(gt_list) as items:
+        for gt in items:
+            try:
+                get_image(gt)
+            except Exception as e:
+                tqdm.write(f"Failed on '{gt}': {e}")
+                raise
 
 def read_xml(xml_file,
              # for RO model only (i.e. different from EL / FL):

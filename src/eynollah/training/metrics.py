@@ -8,7 +8,9 @@ from tensorflow.keras.initializers import Zeros
 try:
     from tensorflow_addons.image import connected_components
 except ModuleNotFoundError:
-    pass # n/a beyond TF 2.15 (and only needed for training) ...
+    # n/a beyond TF 2.15 (and only needed for training) ...
+    #from .utils import connected_components_puretf as connected_components # slow
+    from .utils import connected_components_cv2tf as connected_components
 import numpy as np
 
 
@@ -158,8 +160,7 @@ def generalized_dice_loss(y_true, y_pred):
     return 1 - generalized_dice_coeff2(y_true, y_pred)
 
 
-# TODO: document where this is from
-def soft_dice_loss(y_true, y_pred, epsilon=EPS):
+def soft_dice_loss(y_true, y_pred, epsilon=1.0):
     """
     Soft dice loss calculation for arbitrary batch size, number of classes, and number of spatial dimensions.
     Assumes the `channels_last` format.
@@ -176,15 +177,22 @@ def soft_dice_loss(y_true, y_pred, epsilon=EPS):
         https://mediatum.ub.tum.de/doc/1395260/1395260.pdf (page 72)
 
         Adapted from https://github.com/Lasagne/Recipes/issues/99#issuecomment-347775022
+        Final version https://gist.github.com/jeremyjordan/9ea3032a32909f71dd2ab35fe3bacc08
+
+        rs: epsilon must not be <<1.0, because we are smoothing integers here
+        rs: converting inputs to normal precision right away
     """
+    # avoid overflow when using in mixed precision
+    y_true = tf.cast(y_true, tf.float32)
+    y_pred = tf.cast(y_pred, tf.float32)
 
     # skip the batch and class axis for calculating Dice score
     axes = tuple(range(1, len(y_pred.shape) - 1))
 
-    numerator = 2. * K.sum(y_pred * y_true, axes)
+    numerator = 2. * K.sum(y_pred * y_true, axis=axes)
 
-    denominator = K.sum(K.square(y_pred) + K.square(y_true), axes)
-    return 1.00 - K.mean(numerator / (denominator + epsilon))  # average over classes and batch
+    denominator = K.sum(K.square(y_pred) + K.square(y_true), axis=axes)
+    return 1.00 - K.mean((numerator + epsilon) / (denominator + epsilon))  # average over classes and batch
 
 
 # TODO: document where this is from
@@ -485,7 +493,6 @@ def connected_components_loss(artificial=0):
         c_true = tf.cast(connected_components(l_true), tf.int64)
         c_pred = tf.cast(connected_components(l_pred), tf.int64)
         # [B, H, W]
-        n_batch = y_true.shape[0]
         C_true = tf.math.reduce_max(c_true, (1, 2)) + 1
         C_pred = tf.math.reduce_max(c_pred, (1, 2)) + 1
         MODULUS = tf.constant(2**22, tf.int64)
@@ -496,33 +503,25 @@ def connected_components_loss(artificial=0):
         c_comb = MODULUS * c_pred + c_true
         tf.debugging.assert_greater_equal(c_comb, tf.constant(0, tf.int64),
                                           message="overflow pairing components")
-        # [B, H, W]
-        # tf.unique does not support batch dim, so...
-        results = []
-        for c_comb1, C_true1, C_pred1 in zip(
-                tf.unstack(c_comb, num=n_batch),
-                tf.unstack(C_true, num=n_batch),
-                tf.unstack(C_pred, num=n_batch),
-        ):
+        # tf.unique_with_counts / tf.raw_ops.UniqueWithCountsV2
+        # does not support batch dim, so iterate...
+        def congruence(batch):
+            c_comb1, C_true1, C_pred1 = batch
+            # [H, W], [1], [1]
             prod, _, count = tf.unique_with_counts(tf.reshape(c_comb1, (-1,)))
             # [L]
-            #corr = tf.zeros([C_pred1, C_true1], tf.int32)
-            #corr[prod // 2**24, prod % 2**24] = count
-            corr = tf.scatter_nd(tf.stack([prod // MODULUS, prod % MODULUS], axis=1),
+            # equivalent Numpy:
+            #     corr = np.zeros((C_pred1, C_true1), dtype=int)
+            corr = tf.scatter_nd(tf.stack([prod // MODULUS, prod % MODULUS], axis=1), # [L, 2]
                                  count, (C_pred1, C_true1))
             corr = tf.cast(corr, tf.float32)
             # [Cpred, Ctrue]
             sgv = tf.linalg.svd(corr, compute_uv=False)
-            results.append(tf.reduce_sum(sgv) / tf.reduce_sum(corr))
-        return 1.0 - tf.reduce_mean(tf.stack(results), 0)
-        # c_true = tf.reshape(c_true, (n_batch, -1))
-        # c_pred = tf.reshape(c_pred, (n_batch, -1))
-        # # [B, H*W]
-        # n_true = tf.math.reduce_max(c_true, axis=1)
-        # n_pred = tf.math.reduce_max(c_pred, axis=1)
-        # # [B]
-        # diff = tf.cast(n_true - n_pred, tf.float32)
-        # return tf.reduce_mean(tf.math.abs(diff) + alpha * diff, axis=-1)
+            return tf.reduce_sum(sgv) / tf.reduce_sum(corr)
+        results = tf.map_fn(congruence, (c_comb, C_true, C_pred),
+                            parallel_iterations=1,
+                            fn_output_signature=tf.TensorSpec(None, tf.float32))
+        return 1.0 - tf.reduce_mean(results, 0)
 
     metric.__name__ = 'nCC'
     metric._direction = 'down'

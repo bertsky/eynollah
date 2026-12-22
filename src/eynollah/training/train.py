@@ -13,7 +13,7 @@ import requests
 os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
 os.environ['TF_USE_LEGACY_KERAS'] = '1' # avoid Keras 3 after TF 2.15
 import tensorflow as tf
-from tensorflow.keras.optimizers import SGD, Adam
+from tensorflow.keras.optimizers import SGD, Adam, Optimizer
 from tensorflow.keras.metrics import MeanIoU, F1Score
 from tensorflow.keras.models import load_model
 from tensorflow.keras.callbacks import ModelCheckpoint, TensorBoard, EarlyStopping
@@ -21,6 +21,7 @@ from tensorflow.keras.layers import StringLookup
 from tensorflow.keras.utils import image_dataset_from_directory
 from tensorflow.keras.backend import one_hot
 from sacred import Experiment
+from sacred.stflow import LogFileWriter
 
 import numpy as np
 import cv2
@@ -48,7 +49,66 @@ from .utils import (
     preprocess_imgs,
 )
 from .weights_ensembling import run_ensembling
+from ..patch_encoder import Patches, PatchEncoder, PatchEmbed
 
+
+class GradientAccumulationWrapper(Optimizer):
+    def __init__(self, optimizer, accum_steps, **kwargs):
+        super().__init__(name=f"{optimizer.name}_accum", **kwargs)
+        self._optimizer = optimizer
+        self._accum_steps = accum_steps
+        self._step_count = tf.Variable(0, dtype=tf.int32, trainable=False)
+        self._accumulated = None
+
+    def build(self, var_list):
+        self._optimizer.build(var_list)
+
+    def apply_gradients(self, grads_and_vars, name=None,
+                        skip_gradients_aggregation=False, **kwargs):
+        grads, vars_ = zip(*grads_and_vars)
+        # Lazily build accumulators matching the ACTUAL variables received here
+        if self._accumulated is None or len(self._accumulated) != len(vars_):
+            self._optimizer.build(list(vars_))
+            self._accumulated = [
+                tf.Variable(tf.zeros_like(v), trainable=False,
+                            name=f"accum_{i}")
+                for i, v in enumerate(vars_)
+            ]
+        self._step_count.assign_add(1)
+
+        # Accumulate
+        for i in range(len(vars_)):
+            if grads[i] is not None:
+                self._accumulated[i].assign_add(grads[i])
+
+        # Apply every N steps
+        def apply_and_reset():
+            scaled = [g / self._accum_steps for g in self._accumulated]
+            self._optimizer.apply_gradients(
+                zip(scaled, vars_), name=name,
+                skip_gradients_aggregation=skip_gradients_aggregation,
+                **kwargs)
+            for i in range(len(vars_)):
+                self._accumulated[i].assign(tf.zeros_like(self._accumulated[i]))
+
+        tf.cond(tf.equal(self._step_count % self._accum_steps, 0),
+                apply_and_reset,
+                lambda: None)
+
+    # Delegate everything else
+    def get_config(self):
+        return {'optimizer': self._optimizer.get_config(),
+                'accum_steps': self._accum_steps}
+
+    @property
+    def lr(self): return self._optimizer.learning_rate
+    @lr.setter
+    def lr(self, v): self._optimizer.learning_rate = v
+
+    def get_weights(self): return self._optimizer.get_weights()
+    def set_weights(self, w): self._optimizer.set_weights(w)
+    @property
+    def weights(self): return self._optimizer.weights
 
 class SaveWeightsAfterSteps(ModelCheckpoint):
     def __init__(self, save_interval, save_path, _config, **kwargs):
@@ -192,12 +252,14 @@ class TensorBoardPlotter(TensorBoard):
         # skip most samples, because TF's EncodePNG is so costly,
         # and now ends up in the middle of our pipeline, thus causing stalls
         # (cannot use max_outputs, as batch size may be too small)
-        if not tf.cast(step % freq, tf.bool):
+        def write_images():
             with writer.as_default():
                 # used to be family kwarg for tf.summary.image name prefix
                 family = "epoch_%03d/" % (1 + epoch)
                 name = family + mode
-                tf.summary.image(name, images, step=step, max_outputs=len(images))
+                tf.summary.image(name, images, step=step, max_outputs=tf.shape(images)[0])
+        tf.cond(tf.equal(step % freq, 0),
+                write_images, lambda: None)
     def on_train_batch_end(self, batch, logs=None):
         if logs is not None:
             logs = dict(logs)
@@ -279,6 +341,7 @@ def config_params():
     if task in ["segmentation", "binarization", "enhancement"]:
         backbone_type = "nontransformer" # Type of image feature map network backbone. Either a vision transformer alongside a CNN we call "transformer", or only a CNN which we call "nontransformer"
         if backbone_type == "transformer":
+            transformer_patch_encoding = 'extract+project+addpos' # How to encode patches.
             transformer_patchsize_x = None  # Patch size of vision transformer patches in x direction.
             transformer_patchsize_y = None # Patch size of vision transformer patches in y direction.
             transformer_num_patches_xy = None  # Number of patches for vision transformer in x and y direction respectively.
@@ -290,6 +353,7 @@ def config_params():
     n_classes = None  # Number of classes. In the case of binary classification this should be 2.
     n_epochs = 1  # Number of epochs to train.
     n_batch = 1  # Number of images per batch at each iteration. (Try as large as fits on VRAM.)
+    gradient_accumulation = 1 # Number of batches to accumulate gradients over (to stabilize against gradient noise).
     if task == 'cnn-rnn-ocr':
         max_len = None # Maximum sequence length (characters per line) for OCR output.
         characters_txt_file = None # Path of JSON file defining character set needed of OCR model.
@@ -388,6 +452,7 @@ def config_params():
     data_is_provided = False  # Whether the preprocessed input data (subdirs "images" and "labels" in both subdirs "train" and "eval" of "dir_output") has already been generated (in epoch 1 of a previous run).
 
 @ex.main
+@LogFileWriter(ex)
 def run(_config,
         _log,
         task,
@@ -425,6 +490,7 @@ def run(_config,
         transformer_cnn_first=None,
         transformer_patchsize_x=None,
         transformer_patchsize_y=None,
+        transformer_patch_encoding=None,
         transformer_num_patches_xy=None,
         ## if task=classification
         f1_threshold_classification=None,
@@ -503,17 +569,21 @@ def run(_config,
             assert not weighted_loss, "for enhancement, weighted loss does not apply"
 
         if continue_training:
-            model = load_model(dir_of_start_model, compile=False)
+            model = load_model(dir_of_start_model,
+                               compile=False,
+                               custom_objects=dict(Patches=Patches,
+                                                   PatchEncoder=PatchEncoder,
+                                                   PatchEmbed=PatchEmbed))
         else:
             index_start = 0
             model = get_model(_config, _log)
             if dir_of_start_model:
-                model.load_weights(dir_of_start_model).assert_existing_objects_matched().expect_partial()
+                model.load_weights(dir_of_start_model, skip_mismatch=True, by_name=True)
                 _log.info("reloaded weights from %s", dir_of_start_model)
 
         assert model is not None
         #if you want to see the model structure just uncomment model summary.
-        #model.summary()
+        model.summary(print_fn=_log.info, expand_nested=True)
 
         metrics = ['categorical_accuracy']
         if task in ["segmentation", "binarization"]:
@@ -535,9 +605,13 @@ def run(_config,
             metrics.append(ConfusionMatrix(n_classes))
         else: # task == "enhancement"
             loss = 'mean_squared_error'
+        optimizer = Adam(learning_rate=learning_rate)
+        if 'gradient_accumulation' in _config:
+            optimizer = GradientAccumulationWrapper(
+                optimizer, _config['gradient_accumulation'])
         model.compile(loss=loss,
                       #jit_compile=True,
-                      optimizer=Adam(learning_rate=learning_rate),
+                      optimizer=optimizer,
                       metrics=metrics)
 
         if not data_is_provided:
@@ -598,24 +672,25 @@ def run(_config,
             if task in ["segmentation", "binarization"]:
                 lab_gen = lab_gen.map(partial(_to_categorical, n_classes), num_parallel_calls=tf.data.AUTOTUNE)
             ds = tf.data.Dataset.zip(img_gen, lab_gen)
-            return ds.batch(n_batch, drop_remainder=True, num_parallel_calls=tf.data.AUTOTUNE)
+            return ds.batch(n_batch, num_parallel_calls=tf.data.AUTOTUNE)
         train_gen = get_dataset(dir_flow_train_imgs, dir_flow_train_labels, shuffle=np.random.randint(1e6))
         valdn_gen = get_dataset(dir_flow_eval_imgs, dir_flow_eval_labels)
-        train_steps = len(os.listdir(dir_flow_train_imgs)) // n_batch
-        valdn_steps = len(os.listdir(dir_flow_eval_imgs)) // n_batch
+        train_steps = int(np.ceil(len(os.listdir(dir_flow_train_imgs)) / n_batch))
+        valdn_steps = int(np.ceil(len(os.listdir(dir_flow_eval_imgs)) / n_batch))
         _log.info("training on %d batches in %d epochs", train_steps, n_epochs)
         _log.info("validating on %d batches", valdn_steps)
 
-        callbacks = [TensorBoardPlotter((max(1, train_steps * n_batch // 1000),
-                                         max(1, valdn_steps * n_batch // 100)),
+        # plot via subsampling (but not too many)
+        callbacks = [TensorBoardPlotter((max(1, min(300, train_steps * n_batch // 1000)),
+                                         max(1, min(100, valdn_steps * n_batch // 100))),
                                         os.path.join(dir_output, 'logs'),
                                         profile_batch=(10, 20)),
                      SaveWeightsAfterSteps(0, dir_output, _config),
         ]
         if save_interval:
             callbacks.append(SaveWeightsAfterSteps(save_interval, dir_output, _config))
-        train_gen = train_gen.shuffle(train_steps // 1000, reshuffle_each_iteration=True)
-        valdn_gen = valdn_gen.shuffle(valdn_steps // 10, reshuffle_each_iteration=False)
+        train_gen = train_gen.shuffle(7, reshuffle_each_iteration=True)
+        valdn_gen = valdn_gen.shuffle(2, reshuffle_each_iteration=False)
         # from matplotlib import pyplot as plt
         # from tensorflow_addons.image import connected_components
         # def plot(x, ytrue):
@@ -677,6 +752,9 @@ def run(_config,
         #lr_schedule = 1e-4
         #tf.keras.optimizers.schedules.CosineDecay(initial_learning_rate, decay_steps, alpha)
         opt = Adam(learning_rate=learning_rate)
+        if 'gradient_accumulation' in _config:
+            opt = GradientAccumulationWrapper(
+                opt, _config['gradient_accumulation'])
         model.compile(optimizer=opt) # rs: loss seems to be (ctc_batch_cost) in last layer
 
         #print(model.summary())
@@ -778,6 +856,7 @@ def run(_config,
             output_dir=dir_output,
             logging_steps=2,
             save_steps=save_interval,
+            gradient_accumulation_steps=_config.get('gradient_accumulation', 1) or 1,
         )
         
         # instantiate trainer
@@ -792,7 +871,11 @@ def run(_config,
 
     elif task=='classification':
         if continue_training:
-            model = load_model(dir_of_start_model, compile=False)
+            model = load_model(dir_of_start_model,
+                               compile=False,
+                               custom_objects=dict(Patches=Patches,
+                                                   PatchEncoder=PatchEncoder,
+                                                   PatchEmbed=PatchEmbed))
         else:
             index_start = 0
             model = get_model(_config, _log)
@@ -831,8 +914,12 @@ def run(_config,
             weights = None
             loss = get_metric('categorical_crossentropy')
 
+        optimizer = Adam(learning_rate=learning_rate)
+        if 'gradient_accumulation' in _config:
+            optimizer = GradientAccumulationWrapper(
+                optimizer, _config['gradient_accumulation'])
         model.compile(loss=loss,
-                      optimizer=Adam(learning_rate=learning_rate),
+                      optimizer=optimizer,
                       metrics=['accuracy', F1Score(average='macro', name='f1')])
 
         history = model.fit(trainXY.prefetch(tf.data.AUTOTUNE),
@@ -865,9 +952,13 @@ def run(_config,
                 _log.info("reloaded weights from %s", dir_of_start_model)
 
         #f1score_tot = [0]
+        #optimizer = SGD(learning_rate=0.01, momentum=0.9)
+        optimizer = Adam(learning_rate=0.0001), # rs: why not learning_rate?
+        if 'gradient_accumulation' in _config:
+            optimizer = GradientAccumulationWrapper(
+                optimizer, _config['gradient_accumulation'])
         model.compile(loss="binary_crossentropy",
-                      #optimizer=SGD(learning_rate=0.01, momentum=0.9),
-                      optimizer=Adam(learning_rate=0.0001), # rs: why not learning_rate?
+                      optimizer=optimizer,
                       metrics=['accuracy'])
 
         dir_flow_train_imgs = os.path.join(dir_train, 'images')

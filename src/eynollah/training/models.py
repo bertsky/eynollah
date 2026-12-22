@@ -33,7 +33,8 @@ from tensorflow.keras.models import Model
 from tensorflow.keras.regularizers import l2
 from tensorflow.keras.backend import ctc_batch_cost
 
-from ..patch_encoder import Patches, PatchEncoder
+
+from ..patch_encoder import Patches, PatchEncoder, PatchEmbed
 
 ##mlp_head_units = [512, 256]#[2048, 1024]
 ###projection_dim = 64
@@ -62,7 +63,7 @@ class CTCLayer(Layer):
         return y_pred
 
 class CTCDecoder(Layer):
-    def call(self, inputs):
+    def call(self, inputs, training=None):
         n_samples = tf.shape(inputs)[0]
         n_steps = inputs.shape[1]
         n_classes = inputs.shape[2]
@@ -113,7 +114,8 @@ class Deskewer(Layer):
     #                                             dtype=tf.uint8),
     #                               tf.TensorSpec([1, None],
     #                                             dtype=tf.float32)])
-    def call(self, image, angles, sigma):
+    def call(self, inputs, training=None):
+        image, angles, sigma = inputs
         image_shape = tf.shape(image) # (1, H, W)
         angle_shape = tf.shape(angles) # (1, N)
         tf.debugging.assert_equal(
@@ -333,7 +335,9 @@ def conv_block(input_tensor, kernel_size, filters, stage, block, strides=(2, 2))
     x = Activation('relu')(x)
     return x
 
-def resnet50(inputs, weight_decay=1e-6, pretraining=False):
+def resnet50(input_shape, weight_decay=1e-6, pretraining=False):
+    inputs = Input(batch_shape=input_shape)
+
     if IMAGE_ORDERING == 'channels_last':
         bn_axis = 3
     else:
@@ -373,11 +377,16 @@ def resnet50(inputs, weight_decay=1e-6, pretraining=False):
     f5 = x
 
     if pretraining:
-        model = Model(inputs, x).load_weights(RESNET50_WEIGHTS_PATH)
+        Model(inputs, x).load_weights(RESNET50_WEIGHTS_PATH)
 
-    return f1, f2, f3, f4, f5
+    return Model(inputs, [f1, f2, f3, f4, f5], name='resnet50')
 
-def unet_decoder(img, f1, f2, f3, f4, f5, n_classes, light=False, task="segmentation", weight_decay=1e-6):
+def unet_decoder(input_shapes, n_classes, light=False, task="segmentation", weight_decay=1e-6):
+    inputs = [Input(batch_shape=input_shape)
+              for input_shape in input_shapes]
+
+    img, f1, f2, f3, f4, f5 = inputs
+
     if IMAGE_ORDERING == 'channels_last':
         bn_axis = 3
     else:
@@ -442,7 +451,7 @@ def unet_decoder(img, f1, f2, f3, f4, f5, n_classes, light=False, task="segmenta
     else:
         o = Activation('sigmoid')(o)
 
-    return Model(img, o)
+    return Model(inputs, o, name='unet_decoder')
     
 def resnet50_unet_light(n_classes, input_height=224, input_width=224, task="segmentation", weight_decay=1e-6, pretraining=False):
     assert input_height % 32 == 0
@@ -450,9 +459,12 @@ def resnet50_unet_light(n_classes, input_height=224, input_width=224, task="segm
 
     img_input = Input(shape=(input_height, input_width, 3))
 
-    features = resnet50(img_input, weight_decay=weight_decay, pretraining=pretraining)
+    encoder = resnet50(img_input.shape, weight_decay=weight_decay, pretraining=pretraining)
+    features = encoder(img_input)
 
-    return unet_decoder(img_input, *features, n_classes, light=True, task=task, weight_decay=weight_decay)
+    decoder = unet_decoder([img_input.shape] + [feature.shape for feature in features],
+                           n_classes, light=True, task=task, weight_decay=weight_decay)
+    return decoder(img_input, *features)
 
 def resnet50_unet(n_classes, input_height=224, input_width=224, task="segmentation", weight_decay=1e-6, pretraining=False):
     assert input_height % 32 == 0
@@ -460,9 +472,12 @@ def resnet50_unet(n_classes, input_height=224, input_width=224, task="segmentati
 
     img_input = Input(shape=(input_height, input_width, 3))
 
-    features = resnet50(img_input, weight_decay=weight_decay, pretraining=pretraining)
+    encoder = resnet50(img_input.shape, weight_decay=weight_decay, pretraining=pretraining)
+    features = encoder(img_input)
 
-    return unet_decoder(img_input, *features, n_classes, light=False, task=task, weight_decay=weight_decay)
+    decoder = unet_decoder([img_input.shape] + [feature.shape for feature in features],
+                           n_classes, light=False, task=task, weight_decay=weight_decay)
+    return decoder(img_input, *features)
 
 def transformer_block(img,
                       num_patches,
@@ -471,10 +486,18 @@ def transformer_block(img,
                       mlp_head_units,
                       n_layers,
                       num_heads,
-                      projection_dim):
-    patches = Patches(patchsize_x, patchsize_y)(img)
-    # Encode patches.
-    encoded_patches = PatchEncoder(num_patches, projection_dim)(patches)
+                      projection_dim,
+                      patch_encoding,
+):
+    if patch_encoding == 'extract+project+addpos':
+        patches = Patches(patchsize_x, patchsize_y)(img)
+        # Encode patches.
+        encoded_patches = PatchEncoder(num_patches, projection_dim)(patches)
+    elif patch_encoding == 'conv2d+addpos':
+        encoded_patches = PatchEmbed(num_patches, projection_dim,
+                                     patchsize_y, patchsize_x)(img)
+    else:
+        raise NotImplementedError()
 
     for _ in range(n_layers):
         # Layer normalization 1.
@@ -498,6 +521,34 @@ def transformer_block(img,
                               name="reshape_patches")(encoded_patches)
     return encoded_patches
 
+def vit_unet_decoder(input_shapes,
+                     num_patches,
+                     n_classes,
+                     transformer_patchsize_x,
+                     transformer_patchsize_y,
+                     transformer_mlp_head_units,
+                     transformer_layers,
+                     transformer_num_heads,
+                     transformer_projection_dim,
+                     transformer_patch_encoding,
+                     task,
+                     weight_decay):
+    inputs = [Input(batch_shape=input_shape) for input_shape in input_shapes]
+    patches = transformer_block(inputs[-1],
+                                   num_patches,
+                                   transformer_patchsize_x,
+                                   transformer_patchsize_y,
+                                   transformer_mlp_head_units,
+                                   transformer_layers,
+                                   transformer_num_heads,
+                                   transformer_projection_dim,
+                                   transformer_patch_encoding)
+    encoded = inputs[:-1] + [patches]
+    decoder = unet_decoder([feature.shape for feature in encoded], n_classes, task=task, weight_decay=weight_decay)
+    output = decoder(encoded)
+
+    return Model(inputs, output, name='vit_unet_decoder')
+
 def vit_resnet50_unet(num_patches,
                       n_classes,
                       transformer_patchsize_x,
@@ -506,6 +557,7 @@ def vit_resnet50_unet(num_patches,
                       transformer_layers=8,
                       transformer_num_heads=4,
                       transformer_projection_dim=64,
+                      transformer_patch_encoding='extract+project',
                       input_height=224,
                       input_width=224,
                       task="segmentation",
@@ -513,20 +565,53 @@ def vit_resnet50_unet(num_patches,
                       pretraining=False):
     if transformer_mlp_head_units is None:
         transformer_mlp_head_units = [128, 64]
+
     inputs = Input(shape=(input_height, input_width, 3))
-    
-    features = list(resnet50(inputs, weight_decay=weight_decay, pretraining=pretraining))
 
-    features[-1] = transformer_block(features[-1],
-                                     num_patches,
-                                     transformer_patchsize_x,
-                                     transformer_patchsize_y,
-                                     transformer_mlp_head_units,
-                                     transformer_layers,
-                                     transformer_num_heads,
-                                     transformer_projection_dim)
+    encoder = resnet50(inputs.shape, weight_decay=weight_decay, pretraining=pretraining)
+    features = encoder(inputs)
 
-    return unet_decoder(inputs, *features, n_classes, task=task, weight_decay=weight_decay)
+    decoder = vit_unet_decoder([inputs.shape] + [feature.shape for feature in features],
+                               num_patches,
+                               n_classes,
+                               transformer_patchsize_x,
+                               transformer_patchsize_y,
+                               transformer_mlp_head_units,
+                               transformer_layers,
+                               transformer_num_heads,
+                               transformer_projection_dim,
+                               transformer_patch_encoding,
+                               task,
+                               weight_decay)
+    output = decoder([inputs] + features)
+
+    return Model(inputs, output, name='vit_resnet50_unet')
+
+def vit_encoder(input_shape,
+                num_patches,
+                n_classes,
+                transformer_patchsize_x,
+                transformer_patchsize_y,
+                transformer_mlp_head_units,
+                transformer_layers,
+                transformer_num_heads,
+                transformer_projection_dim,
+                transformer_patch_encoding,
+                weight_decay):
+    inputs = Input(batch_shape=input_shape)
+    encoded_patches = transformer_block(inputs,
+                                        num_patches,
+                                        transformer_patchsize_x,
+                                        transformer_patchsize_y,
+                                        transformer_mlp_head_units,
+                                        transformer_layers,
+                                        transformer_num_heads,
+                                        transformer_projection_dim,
+                                        transformer_patch_encoding)
+    encoded_patches = Conv2D(3, (1, 1), padding='same',
+                             data_format=IMAGE_ORDERING, kernel_regularizer=l2(weight_decay),
+                             name='convinput')(encoded_patches)
+    return Model(inputs, encoded_patches, name='vit_encoder')
 
 def vit_resnet50_unet_transformer_before_cnn(num_patches,
                                              n_classes,
@@ -536,6 +621,7 @@ def vit_resnet50_unet_transformer_before_cnn(num_patches,
                                              transformer_layers=8,
                                              transformer_num_heads=4,
                                              transformer_projection_dim=64,
+                                             transformer_patch_encoding='extract+project',
                                              input_height=224,
                                              input_width=224,
                                              task="segmentation",
@@ -543,23 +629,31 @@ def vit_resnet50_unet_transformer_before_cnn(num_patches,
                                              pretraining=False):
     if transformer_mlp_head_units is None:
         transformer_mlp_head_units = [128, 64]
+
     inputs = Input(shape=(input_height, input_width, 3))
 
-    encoded_patches = transformer_block(inputs,
-                                        num_patches,
-                                        transformer_patchsize_x,
-                                        transformer_patchsize_y,
-                                        transformer_mlp_head_units,
-                                        transformer_layers,
-                                        transformer_num_heads,
-                                        transformer_projection_dim)
-    encoded_patches = Conv2D(3, (1, 1), padding='same',
-                             data_format=IMAGE_ORDERING, kernel_regularizer=l2(weight_decay),
-                             name='convinput')(encoded_patches)
+    encoder = vit_encoder(inputs.shape,
+                          num_patches,
+                          n_classes,
+                          transformer_patchsize_x,
+                          transformer_patchsize_y,
+                          transformer_mlp_head_units,
+                          transformer_layers,
+                          transformer_num_heads,
+                          transformer_projection_dim,
+                          transformer_patch_encoding,
+                          weight_decay)
+    encoded_patches = encoder(inputs)
 
-    features = resnet50(encoded_patches, weight_decay=weight_decay, pretraining=pretraining)
+    encoder2 = resnet50(encoded_patches.shape,
+                        weight_decay=weight_decay, pretraining=pretraining)
+    features = encoder2(encoded_patches)
 
-    return unet_decoder(inputs, *features, n_classes, task=task, weight_decay=weight_decay)
+    decoder = unet_decoder([inputs.shape] + [feature.shape for feature in features],
+                           n_classes, task=task, weight_decay=weight_decay)
+    output = decoder([inputs] + features)
+
+    return Model(inputs, output, name='vit_resnet50_unet_transformer_before_cnn')
 
 def resnet50_classifier(n_classes,input_height=224,input_width=224,weight_decay=1e-6,pretraining=False):
     include_top=True
@@ -569,7 +663,7 @@ def resnet50_classifier(n_classes,input_height=224,input_width=224,weight_decay=
     
     img_input = Input(shape=(input_height,input_width , 3 ))
 
-    _, _, _, _, x = resnet50(img_input, weight_decay, pretraining)
+    _, _, _, _, x = resnet50(img_input.shape, weight_decay, pretraining)(img_input)
 
     x = AveragePooling2D((7, 7), name='avg_pool')(x)
     x = Flatten()(x)
@@ -589,7 +683,7 @@ def machine_based_reading_order_model(n_classes,input_height=224,input_width=224
 
     img_input = Input(shape=(input_height,input_width , 3 ))
 
-    _, _, _, _, x = resnet50(img_input, weight_decay, pretraining)
+    _, _, _, _, x = resnet50(img_input.shape, weight_decay, pretraining)(img_input)
     
     x = AveragePooling2D((7, 7), name='avg_pool1')(x)
     flattened = Flatten()(x)
@@ -731,6 +825,7 @@ def cnn_rnn_ocr_model4inference(model, model_path, bare=False):
 def get_model(config, logger):
     from sacred.config import create_captured_function
 
+    config = dict(config) # make mutable again
     task = config['task']
     if task in ["segmentation", "enhancement", "binarization"]:
         if config['backbone_type'] == 'nontransformer':
