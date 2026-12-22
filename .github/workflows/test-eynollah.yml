@@ -101,3 +101,10 @@ jobs:
 
     - name: Test OCR-D CLI
       run: make ocrd-test
+
+    - name: Setup upterm session
+      uses: owenthereal/action-upterm@v2
+      if: ${{ failure() }}
+      with:
+        limit-access-to-users: kba,bertsky
+        wait-timeout-minutes: 30
