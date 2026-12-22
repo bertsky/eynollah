@@ -49,6 +49,7 @@ from .utils import (
     preprocess_imgs,
 )
 from .weights_ensembling import run_ensembling
+from ..patch_encoder import Patches, PatchEncoder, PatchEmbed
 
 
 class SaveWeightsAfterSteps(ModelCheckpoint):
@@ -509,12 +510,16 @@ def run(_config,
             assert not weighted_loss, "for enhancement, weighted loss does not apply"
 
         if continue_training:
-            model = load_model(dir_of_start_model, compile=False)
+            model = load_model(dir_of_start_model,
+                               compile=False,
+                               custom_objects=dict(Patches=Patches,
+                                                   PatchEncoder=PatchEncoder,
+                                                   PatchEmbed=PatchEmbed))
         else:
             index_start = 0
             model = get_model(_config, _log)
             if dir_of_start_model:
-                model.load_weights(dir_of_start_model).assert_existing_objects_matched().expect_partial()
+                model.load_weights(dir_of_start_model, skip_mismatch=True, by_name=True)
                 _log.info("reloaded weights from %s", dir_of_start_model)
 
         assert model is not None
@@ -799,7 +804,11 @@ def run(_config,
 
     elif task=='classification':
         if continue_training:
-            model = load_model(dir_of_start_model, compile=False)
+            model = load_model(dir_of_start_model,
+                               compile=False,
+                               custom_objects=dict(Patches=Patches,
+                                                   PatchEncoder=PatchEncoder,
+                                                   PatchEmbed=PatchEmbed))
         else:
             index_start = 0
             model = get_model(_config, _log)
